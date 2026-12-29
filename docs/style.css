@@ -67,3 +67,4 @@ a{color:var(--act)}
 .swap{border-top:1px solid var(--line);padding:8px 0}.tall{min-height:80dvh}.sheet input[type=search]{margin:12px 0}nav button{font-size:15px}
 .rate{display:inline-block;padding:4px 12px;border-radius:8px;border:2px solid var(--act)}.rate.poor,.rate.weak{border-color:currentColor;color:var(--bad,#ff9c94)}.note ul{margin:4px 0;padding-left:20px}
 .rarity{display:inline-flex;vertical-align:-4px;background:#e4e4ec;border-radius:6px;padding:2px 4px;margin-right:5px}
+.note ul.lines{padding:0}.note .chips button[aria-pressed=true]{background:var(--act)}.note .chips button{background:none}.field{display:grid;grid-template-columns:120px 1fr;align-items:center;gap:10px;margin:8px 0}.energy li{grid-template-columns:minmax(0,1fr) auto}.note select{width:100%;margin:4px 0}

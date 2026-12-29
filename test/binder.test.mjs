@@ -176,3 +176,36 @@ test('rarity symbols follow the era of the card, and unknown ones are left out',
   const none = {}; for (const c of cat.cards) if (c.rarity && c.rarity !== 'None' && !marksOf(c).length) none[c.rarity] = (none[c.rarity] || 0) + 1;
   console.log('NO SYMBOL', JSON.stringify(none));
 });
+test('attacks are read from the printed text', async () => {
+  const { attackText } = await import('../scripts/attacks.mjs');
+  const t = (damage, effect, cost = ['Fire']) => attackText([{ cost, damage, effect }]);
+  assert.equal(t('200', "Put 6 damage counters on your opponent's Benched Pokémon in any way you like.", ['Fire', 'Psychic']), 'RP200c');
+  assert.equal(t(null, "This attack does 50 damage to 1 of your opponent’s Benched Pokémon."), 'R50b');
+  assert.equal(t(null, "This attack does 30 damage to 1 of your opponent's Pokémon."), 'R30x');
+  assert.equal(t('20+', "This attack does 20 more damage for each of your opponent's Benched Pokémon."), 'R20a');
+  assert.equal(t('90', "This attack also does 10 damage to each of your Benched Pokémon."), 'R90a');
+  assert.equal(t(null, 'Draw 3 cards.'), '');
+});
+test('deck focus and Energy advice follow the cards and stay within 60', async () => {
+  const p = await import('../docs/play.js'), std = n => card(n, c => c.standard && c.img), none = p.cleanPlan({}), count = new Map();
+  const dreepy = std('Dreepy'), drak = std('Drakloak'), pult = std('Dragapult ex');
+  const plan = p.cleanPlan({ types: ['Fire', 'Dragon', 'Nonsense'], speed: 'medium', damage: '200', target: 'both' });
+  assert.deepEqual(plan.types, ['Fire', 'Dragon']); assert.equal(p.fitsPlan(pult, plan), true); assert.equal(p.fitsPlan(pult, { ...plan, speed: 'fast' }), false); assert.equal(p.fitsPlan(pult, { ...plan, types: ['Water'] }), false);
+  const deck = { cards: { [dreepy.id]: 4, [drak.id]: 4, [pult.id]: 3 } }, r = p.recommendEnergy(cat, deck, none);
+  assert.deepEqual([r.total, r.by], [12, { Fire: 6, Psychic: 6 }]);
+  assert.equal(p.recommendEnergy(cat, { cards: {} }, none), null);
+  const apply = (d, ch) => { const cards = { ...d.cards, ...ch }; for (const k in cards) if (!cards[k]) delete cards[k]; return { cards }; }, size = d => Object.values(d.cards).reduce((a, b) => a + b, 0);
+  let d = apply(deck, p.setEnergy(cat, deck, r.by, count)); assert.deepEqual([size(d), p.energyNow(cat, d)], [23, { Fire: 6, Psychic: 6 }]);
+  d = apply(d, p.setEnergy(cat, d, { Fire: 99 }, count)); assert.equal(size(d), 60); assert.equal(p.energyNow(cat, d).Psychic, 6);
+  d = apply(d, p.setEnergy(cat, d, { Fire: 0, Psychic: 3 }, count)); assert.deepEqual(p.energyNow(cat, d), { Psychic: 3 });
+  const crowded = { cards: { ...deck.cards, [card('Hilda').id]: 44 } }, c = p.recommendEnergy(cat, crowded, none); assert.deepEqual([c.total, c.full], [5, 12]);
+  // every Pokémon alone gives a sane recommendation
+  for (const m of cat.cards) if (m.kind === 'Pokemon') { const x = p.recommendEnergy(cat, { cards: { [m.id]: 4 } }, none); if (x && !x.anyType) { const s = Object.values(x.by).reduce((a, b) => a + b, 0); assert.ok(s === x.total && s >= 6 && s <= 21 && Object.values(x.by).every(n => n >= 0), m.id); } }
+});
+test('a saved deck cannot be pushed over 60 cards, and its focus is backed up', async () => {
+  let mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } };
+  const s = await import('../docs/store.js'), id = s.newDeck('X', 'standard'); s.setDeckCard(id, 'mee-002', 60);
+  assert.throws(() => s.setDeckCard(id, 'swsh3-136', 1), /over 60/); assert.throws(() => s.setDeckCard(id, 'mee-002', 61)); s.setDeckCards(id, { 'mee-002': 59, 'swsh3-136': 1 });
+  s.setDeckPlan(id, { types: ['Fire'], speed: 'fast', damage: '100', target: 'bench' }); const f = JSON.parse(JSON.stringify(s.makeBackup())); mem = {}; s.importData(f);
+  assert.deepEqual(s.listDecks()[0].plan, { types: ['Fire'], speed: 'fast', damage: 100, target: 'bench' });
+});

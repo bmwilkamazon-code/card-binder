@@ -3,11 +3,12 @@
 //   docs/data/catalog.json  the compact copy the phone searches
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import { variantKey, variantsOf } from '../docs/variants.js';
+import { attackText } from './attacks.mjs';
 
 const API = 'https://api.tcgdex.net/v2', PAGE = 250;
 const FIELDS = `id localId name image category hp types stage evolveFrom regulationMark
   legal{standard expanded} set{id} variants{normal reverse holo firstEdition wPromo}
-  variants_detailed{type subtype size foil stamp}`;
+  variants_detailed{type subtype size foil stamp} attacks{cost name effect damage}`;
 
 async function get(url, init) {
   for (let i = 1; ; i++) {
@@ -33,14 +34,17 @@ const physical = sets.filter(s => s.serie?.id !== 'tcgp').sort((a, b) => (a.rele
 const setIndex = new Map(physical.map((s, i) => [s.id, i]));
 
 const cards = new Map();
-for (let page = 1; ; page++) {
+const readPage = async page => {
   // Rarity can be empty upstream, which GraphQL reports as an error beside usable data.
   const { data } = await gql(page, FIELDS + ' rarity');
   const list = data?.cards ?? (await gql(page, FIELDS)).data?.cards;
   if (!list) throw new Error(`Page ${page} could not be read`);
-  for (const c of list) if (c && setIndex.has(c.set.id)) cards.set(c.id, c);
-  process.stdout.write(`\r${cards.size} cards`);
-  if (list.length < PAGE) break;
+  return list;
+};
+for (let page = 1, more = true; more; page += 4) { // four pages at a time
+  const lists = await Promise.all([0, 1, 2, 3].map(i => readPage(page + i)));
+  for (const list of lists) for (const c of list) if (c && setIndex.has(c.set.id)) cards.set(c.id, c);
+  more = lists.every(l => l.length === PAGE);
 }
 for (const x of extra) for (const c of x.cards) cards.set(c.id, c);
 const expected = physical.reduce((n, s) => n + s.cards.length, 0);
@@ -48,18 +52,19 @@ console.log(`\nExpected ${expected}, got ${cards.size}`);
 if (cards.size < expected * 0.99) throw new Error('Too many cards missing; keeping the old catalogue.');
 
 const table = () => { const m = new Map(); return { list: m, at: v => (m.has(v) || m.set(v, m.size), m.get(v)) }; };
-const rarities = table(), variants = table(), play = table();
+const rarities = table(), variants = table(), play = table(), attacks = table();
 const rows = [...cards.values()].map(c => {
   const s = physical[setIndex.get(c.set.id)];
   const usual = `https://assets.tcgdex.net/en/${s.serie.id}/${s.id}/${c.localId}`;
   return [c.id, c.localId, c.name, setIndex.get(c.set.id), rarities.at(c.rarity && c.rarity !== 'None' ? c.rarity : ''),
     !c.image ? 0 : c.image === usual ? 1 : c.image, variantsOf(c).map(v => variants.at(variantKey(v))),
     // Gameplay facts, shared by many cards: kind|stage|evolves from|types|legal formats
-    play.at([c.category || '', c.stage || '', c.evolveFrom || '', (c.types || []).join('+'), (c.legal?.standard ? 'S' : '') + (c.legal?.expanded ? 'E' : '')].join('|'))];
+    play.at([c.category || '', c.stage || '', c.evolveFrom || '', (c.types || []).join('+'), (c.legal?.standard ? 'S' : '') + (c.legal?.expanded ? 'E' : '')].join('|')),
+    attacks.at(c.category === 'Pokemon' ? attackText(c.attacks) : '')];
 });
 const out = { built: new Date().toISOString().slice(0, 10),
   sets: physical.map(s => [s.id, s.name, s.serie.id, s.serie.name, s.releaseDate || '', s.cardCount?.official ?? 0]),
-  rarities: [...rarities.list.keys()], variants: [...variants.list.keys()], play: [...play.list.keys()], cards: rows };
+  rarities: [...rarities.list.keys()], variants: [...variants.list.keys()], play: [...play.list.keys()], attacks: [...attacks.list.keys()], cards: rows };
 await mkdir('data', { recursive: true });
 await writeFile('data/cards-full.json', JSON.stringify([...cards.values()]));
 await writeFile('docs/data/catalog.json', JSON.stringify(out));

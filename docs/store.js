@@ -1,4 +1,5 @@
 // Everything a person saves stays in this browser. The only outside request made here is looking up a card's public price.
+import { cleanPlan } from './play.js';
 import { marketPrice, doubts, SOURCES, BASES, SOLD } from './pricing.js';
 
 const NAME = 'card-binder', DAY = 864e5, KEEP = 20, KINDS = ['raw', 'psa10'];
@@ -71,7 +72,15 @@ export const newDeck = (name, format) => change(s => {
   name = name.trim().slice(0, 40); if (!name) throw new Error('Give the deck a name.');
   const id = `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`; s.decks.push({ id, name, format, cards: {} }); return id;
 });
-export const setDeckCard = (id, card, qty) => onDeck(id, d => { if (qty > 0) d.cards[card] = Math.min(qty, 60); else delete d.cards[card]; });
+/** Change several cards at once. A change that adds cards can never take the deck above 60. */
+export const setDeckCards = (id, changes) => onDeck(id, d => {
+  const size = o => Object.values(o).reduce((a, b) => a + b, 0), before = size(d.cards), next = { ...d.cards };
+  for (const [card, qty] of Object.entries(changes)) if (qty > 0) next[card] = qty; else delete next[card];
+  if (size(next) > 60 && size(next) > before) throw new Error('That would go over 60 cards. Take something out first.');
+  d.cards = next;
+});
+export const setDeckCard = (id, card, qty) => setDeckCards(id, { [card]: qty });
+export const setDeckPlan = (id, plan) => onDeck(id, d => { d.plan = cleanPlan(plan); });
 export const setDeckFormat = (id, format) => onDeck(id, d => { d.format = format; delete d.advice; });
 export const saveAdvice = (id, advice) => onDeck(id, d => { d.advice = advice; });
 export const swapCard = (id, swap) => onDeck(id, d => {
@@ -123,7 +132,7 @@ export function importData(d) {
     && Object.entries(x.cards).every(([c, q]) => /^[\w.\-!%?]{1,60}$/.test(c) && Number.isInteger(q) && q > 0 && q <= 60))) bad();
   return change(s => {
     let items = 0, prices = 0;
-    for (const x of decks) if (!s.decks.some(y => y.id === x.id)) s.decks.push({ id: x.id, name: x.name.slice(0, 40), format: x.format, cards: x.cards });
+    for (const x of decks) if (!s.decks.some(y => y.id === x.id)) s.decks.push({ id: x.id, name: x.name.slice(0, 40), format: x.format, cards: x.cards, plan: cleanPlan(x.plan) });
     for (const i of d.items) { const k = keyOf(i.card, i.variant); if (!Object.hasOwn(s.items, k)) { s.items[k] = { qty: i.qty, updated: Number(i.updated) || Date.now() }; items++; } }
     for (const p of d.prices) prices += record(s, keyOf(p.card, p.variant), p.kind, { usd: p.usd, source: p.source, at: p.checked, ...(p.basis && { basis: p.basis }) });
     return { items, prices };
@@ -132,7 +141,7 @@ export function importData(d) {
 
 export function makeBackup() {
   const s = read();
-  return { format: 'card-binder-1', made: new Date().toISOString(), decks: s.decks.map(({ id, name, format, cards }) => ({ id, name, format, cards })),
+  return { format: 'card-binder-1', made: new Date().toISOString(), decks: s.decks.map(({ id, name, format, cards, plan }) => ({ id, name, format, cards, plan })),
     items: Object.entries(s.items).map(([k, i]) => ({ ...split(k), ...i })),
     prices: Object.entries(s.prices).flatMap(([k, p]) => KINDS.flatMap(kind => (p[kind] || []).map(e => ({ ...split(k), kind, usd: e.usd, source: e.source, basis: e.basis ?? null, checked: e.at })))) };
 }

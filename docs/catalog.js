@@ -4,10 +4,10 @@ const num = s => norm(s).replace(/^([a-z]*)0+(?=\d)/, '$1');
 
 export function prepare(raw) {
   const sets = raw.sets.map(([id, name, serieId, serie, date, official], i) => ({ id, name, serieId, serie, date, official, i, cards: [] }));
-  const cards = raw.cards.map(([id, number, name, s, r, img, v, p]) => {
+  const cards = raw.cards.map(([id, number, name, s, r, img, v, p, a]) => {
     const set = sets[s];
     const [kind, stage, from, types, legal] = (raw.play?.[p] || '||||').split('|');
-    const c = { id, kind, stage, from, types: types ? types.split('+') : [], standard: legal.includes('S'), expanded: legal.includes('E'), number: number.replace('%3F', '?'), name, set, rarity: raw.rarities[r] || '', variants: v.map(x => raw.variants[x]),
+    const c = { id, kind, stage, from, types: types ? types.split('+') : [], standard: legal.includes('S'), expanded: legal.includes('E'), attackText: raw.attacks?.[a] || '', number: number.replace('%3F', '?'), name, set, rarity: raw.rarities[r] || '', variants: v.map(x => raw.variants[x]),
       img: img === 1 ? `https://assets.tcgdex.net/en/${set.serieId}/${set.id}/${number}` : img || null,
       n: norm(name), num: num(number), s: norm(set.name + ' ' + set.serie) };
     set.cards.push(c);

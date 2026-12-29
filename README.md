@@ -32,6 +32,9 @@ Add the cards on each side. It compares ungraded prices, rarity, set completion 
 Either side can be any card, owned or not. Turn on "Trade feedback from Claude" to have Claude rate a trade from Poor to Great. It sees only the facts on the screen, and any point quoting a dollar amount that is not among them is dropped.
 
 ## Decks
+**Deck focus:** pick any primary types, attack speed (by Energy cost), damage level and damage target. The app finds legal Pokémon with one attack that meets every choice, and Claude's advice follows it too. Attack facts are read from the printed text by `scripts/attacks.mjs`; a few oddly worded older cards are read as Active only.
+**Basic Energy:** recommended total is 6 plus 3 for each Energy the main attacks cost on average, less Special Energy. That gives 12 for two-Energy attacks and 15 for three, in line with common guides. Types follow the attack costs. Nothing can take a deck above 60.
+
 Checks 60 cards, the four-copy limit, Basic Pokémon, ACE SPEC and Radiant limits, evolution lines and Standard or Expanded legality (from TCGdex, as of the last catalogue update).
 Claude can suggest swaps from cards already owned. The app drops any suggestion whose quoted card text is not really on the card, or that would break a deck rule. The advice itself is still an opinion.
 

@@ -1,5 +1,5 @@
 // The Trade and Decks screens.
-import { FORMATS, isLegal, copiesFor, checkDeck, compareTrade, swapIsSound } from './play.js';
+import { FORMATS, isLegal, copiesFor, checkDeck, compareTrade, swapIsSound, TYPES, SPEEDS, DAMAGE, TARGETS, cleanPlan, hasPlan, fitsPlan, fittingAttack, describeAttack, attacksOf, isBasicEnergy, energyTypes, energyNow, setEnergy, recommendEnergy } from './play.js';
 import { deckAdvice, rateTrade, RATINGS, settings, saveSettings } from './research.js';
 import { search } from './catalog.js';
 import { variantLabel } from './variants.js';
@@ -12,7 +12,7 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
   const attempt = fn => { try { fn(); } catch (e) { fail(e); } };
 
   /** Search for a card in the sheet. With `mine`, the binder is listed until something is typed. */
-  function pick(title, { mine, variants = true, legal }, done) {
+  function pick(title, { mine, variants = true, legal, plan }, done) {
     const cat = getCat(), have = counts(), out = h('div'), finish = (c, v) => { sheet.close(); attempt(() => done(c, v)); show(); };
     const own = [...getItems().values()].map(i => ({ ...i, c: cat.byId.get(i.card) })).filter(i => i.c);
     function choose(c) {
@@ -21,6 +21,12 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
       box.hidden = true;
     }
     function list(q) {
+      if (plan) { // only Pokémon that suit the deck focus: owned first, then the newest
+        const all = (q.trim() ? search(cat, q, Infinity).hits : cat.cards).filter(c => fitsPlan(c, plan) && legal(c));
+        const l = all.sort((a, b) => !!have.get(b.id) - !!have.get(a.id) || (q.trim() ? 0 : b.set.i - a.set.i)).slice(0, 60);
+        return out.replaceChildren(h('p', { class: 'soft' }, `${plural(all.length, 'card')} fit${all.length === 1 ? 's' : ''}. ${all.length > l.length ? `Showing ${l.length}, with yours first.` : ''}`), h('ul', { class: 'list' }, l.map(c => h('li', null, h('button', { onclick: () => choose(c) }, picture(c),
+          h('span', null, h('b', null, c.name), h('span', { class: 'soft' }, `${c.set.name} · ${numberText(c)}`, h('br'), describeAttack(fittingAttack(c, plan)))), h('span', { class: 'num' }, have.get(c.id) ? `You have ${have.get(c.id)}` : ''))))));
+      }
       const hits = q.trim() ? search(cat, q, 40).hits : null;
       if (mine && !hits) {
         const l = own.sort((a, b) => (b.qty > 1) - (a.qty > 1) || b.updated - a.updated).slice(0, 60);
@@ -111,24 +117,53 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
           h('input', { name: 'deckname', required: true, maxlength: 40, placeholder: 'Deck name', 'aria-label': 'Deck name', autocomplete: 'off' }), h('select', { name: 'format', 'aria-label': 'Format' }, Object.entries(FORMATS).map(([v, t]) => h('option', { value: v }, t))), h('button', { class: 'go' }, 'Create deck')))];
     }
     const r = checkDeck(cat, deck), set = (c, q) => attempt(() => { store.setDeckCard(deck.id, c.id, q); show(); });
-    const kinds = [['Pokemon', 'Pokémon'], ['Trainer', 'Trainers'], ['Energy', 'Energy'], ['', 'Other']];
+    const plan = cleanPlan(deck.plan);
+    const kinds = [['Pokemon', 'Pokémon'], ['Trainer', 'Trainers'], ['Energy', 'Special Energy'], ['', 'Other']];
     const missing = r.list.map(x => ({ ...x, short: x.qty - copiesFor(cat, x.c, count) })).filter(x => x.short > 0), n = missing.reduce((s, x) => s + x.short, 0);
     return [h('header', { class: 'top' }, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, deck.name), h('span', { class: 'soft' }, `${r.total} of 60 cards${n ? `, ${n} you still need` : ''}`)), h('button', { onclick: () => { open = null; show(); } }, 'All decks'))),
       h('div', { class: 'body' }, h('div', { class: 'row' }, h('select', { class: 'grow', 'aria-label': 'Format', onchange: e => attempt(() => { store.setDeckFormat(deck.id, e.target.value); show(); }) }, Object.entries(FORMATS).map(([v, t]) => h('option', { value: v, selected: v === deck.format }, t))),
           h('button', { class: 'go', onclick: () => pick('Add to deck', { variants: false, legal: c => isLegal(cat, c, deck.format) }, c => store.setDeckCard(deck.id, c.id, (deck.cards[c.id] || 0) + 1)) }, 'Add card')),
         h('div', { class: 'note' }, r.rules.length ? r.rules.map(x => h('p', { class: 'bad' }, x)) : h('p', null, `This deck follows the ${FORMATS[deck.format]} deck-building rules checked here.`), r.tips.map(x => h('p', null, x)),
           deck.format !== 'casual' && h('p', { class: 'soft' }, `Legality is from TCGdex as of ${cat.built}. Check the official list before a tournament.`)),
-        kinds.map(([k, title]) => { const l = r.list.filter(x => k ? x.c.kind === k : !kinds.some(y => y[0] && y[0] === x.c.kind)).sort((a, b) => a.c.name.localeCompare(b.c.name)); return l.length > 0 && [h('h3', null, `${title} (${l.reduce((s, x) => s + x.qty, 0)})`),
+        focusPanel(cat, deck, plan, r), energyPanel(cat, deck, plan, r, count),
+        kinds.map(([k, title]) => { const l = r.list.filter(x => !isBasicEnergy(x.c) && (k ? x.c.kind === k : !kinds.some(y => y[0] && y[0] === x.c.kind))).sort((a, b) => a.c.name.localeCompare(b.c.name)); return l.length > 0 && [h('h3', null, `${title} (${l.reduce((s, x) => s + x.qty, 0)})`),
           h('ul', { class: 'lines' }, l.map(x => { const own = copiesFor(cat, x.c, count); return h('li', null, picture(x.c), h('div', null, h('b', null, x.c.name), h('div', { class: 'soft' }, `${x.c.set.name} · ${numberText(x.c)}`), h('div', { class: own < x.qty ? 'bad' : 'soft' }, own < x.qty ? `You have ${own} of ${x.qty}` : 'You have enough')), step(x.qty, () => set(x.c, x.qty - 1), () => set(x.c, x.qty + 1), x.c.name)); }))]; }),
-        advicePanel(cat, deck, r, count),
+        advicePanel(cat, deck, r, count, plan),
         h('button', { class: 'wide', onclick: () => attempt(() => { const old = deck; store.deleteDeck(deck.id); open = null; show(); toast(`Deleted ${old.name}.`, 'Undo', () => attempt(() => { store.restoreDeck(old); show(); })); }) }, 'Delete this deck'))];
   }
-  function advicePanel(cat, deck, r, count) {
+  const focusText = p => [p.types.length && `${p.types.join(' and ')} types`, p.speed !== 'any' && SPEEDS[p.speed], p.damage > 0 && `attacks of ${DAMAGE[p.damage]} damage`, p.target !== 'any' && `damage to ${TARGETS[p.target]}`].filter(Boolean).join('; ');
+  function focusPanel(cat, deck, plan, r) {
+    const save = p => attempt(() => { store.setDeckPlan(deck.id, { ...plan, ...p }); show(); });
+    const choice = (name, key, map) => h('label', { class: 'field' }, name, h('select', { onchange: e => save({ [key]: e.target.value }) }, Object.entries(map).map(([v, t]) => h('option', { value: v, selected: v === String(plan[key]) }, t))));
+    const mons = r.list.filter(x => x.c.kind === 'Pokemon'), below = new Set(mons.map(x => x.c.from)), main = mons.filter(x => !below.has(x.c.name) && attacksOf(x.c).length), off = main.filter(x => !fitsPlan(x.c, plan));
+    return h('section', { class: 'note' }, h('h2', null, 'Deck focus'), h('p', { class: 'soft' }, 'Choose any of these, or none.'), h('strong', null, 'Primary types'),
+      h('div', { class: 'chips' }, Object.keys(TYPES).map(t => h('button', { 'aria-pressed': String(plan.types.includes(t)), onclick: () => save({ types: plan.types.includes(t) ? plan.types.filter(x => x !== t) : [...plan.types, t] }) }, t))),
+      choice('Attack speed', 'speed', SPEEDS), choice('Damage level', 'damage', DAMAGE), choice('Damage target', 'target', TARGETS),
+      hasPlan(plan) && [main.length > 0 && h('p', { class: off.length ? null : 'soft' }, off.length ? `${main.length - off.length} of your ${main.length} main attackers fit. These do not: ${[...new Set(off.map(x => x.c.name))].join(', ')}.` : 'Every main attacker in this deck fits.'),
+        h('button', { onclick: () => pick('Pokémon that fit', { variants: false, plan, legal: c => isLegal(cat, c, deck.format) }, c => store.setDeckCard(deck.id, c.id, (deck.cards[c.id] || 0) + 1)) }, 'Find Pokémon that fit')]);
+  }
+  function energyPanel(cat, deck, plan, r, count) {
+    const now = energyNow(cat, deck), rec = recommendEnergy(cat, deck, plan), usable = energyTypes(cat, deck.format), total = Object.values(now).reduce((a, b) => a + b, 0), room = 60 - r.total;
+    const rows = Object.keys(TYPES).filter(t => TYPES[t] && (now[t] || rec?.by[t] || (plan.types.includes(t) && usable.includes(t)))), rest = usable.filter(t => !rows.includes(t));
+    const apply = want => attempt(() => { store.setDeckCards(deck.id, setEnergy(cat, deck, want, count)); show(); });
+    const same = rec && !rec.anyType && rows.every(t => (now[t] || 0) === (rec.by[t] || 0)), own = t => { const c = cat.energy[t]?.[0]; return c ? copiesFor(cat, c, count) : 0; };
+    return h('section', { class: 'note' }, h('h2', null, `Basic Energy: ${total}`),
+      !rec ? h('p', null, 'Add a Pokémon with an attack to get a recommendation.')
+        : [h('p', null, h('b', null, `Recommended: ${rec.total}`), rec.anyType ? ' of any type' : ` (${Object.entries(rec.by).map(([t, n]) => `${n} ${t}`).join(', ')})`),
+          rec.total < rec.full && h('p', { class: 'bad' }, `This deck needs about ${rec.full}, but your other cards leave room for ${rec.total}.`),
+          h('p', { class: 'soft' }, `Your main attacks cost ${Math.round(rec.avg * 10) / 10} Energy on average${rec.special ? `, and ${plural(rec.special, 'Special Energy card')} ${rec.special === 1 ? 'is' : 'are'} counted toward the total` : ''}. This is a starting point. Decks that search for or add extra Energy can use less.`)],
+      h('ul', { class: 'lines energy' }, rows.map(t => { const n = now[t] || 0; return h('li', null, h('div', null, h('b', null, t), h('div', { class: 'soft' }, `${rec && !rec.anyType ? `Recommended ${rec.by[t] || 0} · ` : ''}You have ${own(t)}`)),
+        step(n, () => n && apply({ [t]: n - 1 }), () => room > 0 ? apply({ [t]: n + 1 }) : toast('This deck is full at 60 cards. Take something out first.'), `${t} Energy`)); })),
+      rest.length > 0 && h('select', { 'aria-label': 'Add another Energy type', onchange: e => room > 0 ? apply({ [e.target.value]: 1 }) : (toast('This deck is full at 60 cards. Take something out first.'), show()) }, h('option', { value: '' }, 'Add another type…'), rest.map(t => h('option', { value: t }, t))),
+      rec && !rec.anyType && !same && h('button', { onclick: () => apply({ ...Object.fromEntries(Object.keys(now).map(t => [t, 0])), ...rec.by }) }, 'Use the recommended amounts'),
+      h('p', { class: 'soft' }, room > 0 ? `Room for ${plural(room, 'more card')}.` : room === 0 ? 'The deck is full at 60 cards.' : `${plural(-room, 'card')} over the limit.`));
+  }
+  function advicePanel(cat, deck, r, count, plan) {
     const spare = [...count.keys()].map(id => cat.byId.get(id)).filter(c => c && c.kind && isLegal(cat, c, deck.format) && copiesFor(cat, c, count) > r.list.reduce((s, x) => s + (x.c.id === c.id || (c.kind !== 'Pokemon' && x.c.name === c.name) ? x.qty : 0), 0));
     const types = new Set(r.list.filter(x => x.c.kind === 'Pokemon').flatMap(x => x.c.types)), names = new Set(r.list.flatMap(x => [x.c.name, x.c.from]));
-    const score = c => (names.has(c.name) || names.has(c.from) ? 4 : 0) + (c.kind === 'Trainer' ? 2 : 0) + (c.types.some(t => types.has(t)) ? 1 : 0);
+    const score = c => (names.has(c.name) || names.has(c.from) ? 4 : 0) + (c.kind === 'Trainer' ? 2 : 0) + (c.types.some(t => types.has(t)) ? 1 : 0) + (hasPlan(plan) && fitsPlan(c, plan) ? 3 : 0);
     const pool = spare.sort((a, b) => score(b) - score(a)).slice(0, 60), { key } = settings(), a = deck.advice;
-    const ask = async () => { working = deck.id; problem = null; show(); try { const got = await deckAdvice(deck, r.list, pool, FORMATS[deck.format]), ok = got.swaps.filter(s => swapIsSound(cat, deck, s.out, s.in)); store.saveAdvice(deck.id, { ...got, swaps: ok, dropped: got.dropped + got.swaps.length - ok.length }); } catch (e) { problem = e.message; } working = null; show('decks'); };
+    const ask = async () => { working = deck.id; problem = null; show(); try { const got = await deckAdvice(deck, r.list, pool, FORMATS[deck.format], focusText(plan)), ok = got.swaps.filter(s => swapIsSound(cat, deck, s.out, s.in)); store.saveAdvice(deck.id, { ...got, swaps: ok, dropped: got.dropped + got.swaps.length - ok.length }); } catch (e) { problem = e.message; } working = null; show('decks'); };
     return h('div', { class: 'note' }, h('strong', null, 'Deck advice from Claude'),
       a && [h('p', null, a.summary), a.swaps.map(s => { const o = cat.byId.get(s.out), i = cat.byId.get(s.in); return o && i && h('div', { class: 'swap' }, h('p', null, h('b', null, `Swap 1 ${o.name} (${numberText(o)}) for 1 ${i.name} (${numberText(i)})`)), h('p', null, s.why), h('p', { class: 'soft' }, `The card says: “${s.quote}”`),
           swapIsSound(cat, deck, s.out, s.in) ? h('button', { onclick: () => attempt(() => { store.swapCard(deck.id, s); show(); }) }, 'Make this swap') : null); }),
