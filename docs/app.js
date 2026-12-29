@@ -1,0 +1,396 @@
+import { prepare, search } from './catalog.js';
+import { variantLabel } from './variants.js';
+import { workbook } from './xlsx.js';
+import { SOURCES } from './pricing.js';
+import * as store from './store.js';
+import { research, settings, saveSettings } from './research.js';
+
+const $ = id => document.getElementById(id), app = $('app'), sheet = $('sheet');
+const DAY = 864e5;
+const BASES = { sales: '3 or more sales', thin: 'Only 1 or 2 sales' };
+let cat, items = new Map(), tab = 'add', query = '', filter = 'all', sort = 'recent', find = '', openSet = null, setQuery = '';
+
+/** Build an element. Text is always inserted as text, never as markup. */
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat(Infinity).filter(k => k != null && k !== false));
+  return e;
+}
+const usd = n => n == null ? '–' : n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+const day = t => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+// PriceCharting names printings in its own words, so the search carries the ones that matter.
+function priceChartingUrl(c, variant) {
+  const extra = [/1st-edition/.test(variant) && '1st edition', /shadowless/.test(variant) && 'shadowless', /^reverse/.test(variant) && !/ball/.test(variant) && 'reverse',
+    /pokeball/.test(variant) && 'poke ball', /masterball/.test(variant) && 'master ball'].filter(Boolean).join(' ');
+  return 'https://www.pricecharting.com/search-products?type=prices&q=' + encodeURIComponent(`pokemon ${c.set.name} ${c.name} ${extra} #${c.number.replace(/^0+(?=\d)/, '')}`.replace(/ +/g, ' '));
+}
+const officialUrl = c => 'https://www.pokemon.com/us/pokemon-tcg/pokemon-cards?cardName=' + encodeURIComponent(c.name);
+const keyOf = (card, variant) => `${card} ${variant}`;
+const numberText = c => /^\d+$/.test(c.number) && c.set.official ? `${c.number}/${c.set.official}` : c.number;
+
+let toastTimer;
+function toast(text, label, action) {
+  $('toast').replaceChildren(h('span', null, text), label ? h('button', { onclick: () => { $('toast').className = ''; action(); } }, label) : '');
+  $('toast').className = 'on';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').className = '', 6000);
+}
+const fail = e => toast(e.message);
+
+function picture(card, variant, big) {
+  const [type, , foil] = (variant || '').split('|');
+  const cls = 'pic' + (type === 'reverse' || type === 'holo' ? ` foil ${type}` : '') + (/ball/.test(foil || '') ? ' ball' : '') + (foil === 'masterball' ? ' master' : '');
+  const none = () => h('span', { class: 'none' }, 'No picture');
+  return h('span', { class: cls }, card.img
+    ? h('img', { src: `${card.img}/${big ? 'high' : 'low'}.webp`, alt: big ? `${card.name}, ${card.set.name} ${numberText(card)}` : '', loading: big ? null : 'lazy',
+        onerror: e => e.target.replaceWith(none()) }) : none());
+}
+
+// ---------- research by Claude ----------
+const working = new Map(), MONTH = 30 * DAY;
+/** One look-up at a time per card. It finishes and saves even if the card is closed. */
+function investigate(card, variant) {
+  const k = keyOf(card.id, variant);
+  if (!working.has(k)) working.set(k, (async () => {
+    const r = await research(card, variantLabel(variant)), held = [];
+    for (const [kind, p] of [['psa10', r.psa], ['raw', r.raw]]) {
+      // TCGplayer's own daily price is better than one read off a page.
+      if (!p || (kind === 'raw' && (await store.getPrice(card.id, variant)).raw_usd != null)) continue;
+      const entry = { card: card.id, variant, kind, usd: p.usd, source: p.source, basis: p.basis };
+      const { warnings } = store.savePrice(entry); if (warnings) held.push({ entry, warnings });
+    }
+    const note = { at: r.at, cost: r.cost, summary: r.summary, psa: r.psa?.sales || [], raw: r.raw?.sales || [], dropped: r.dropped, held };
+    store.saveNote(card.id, variant, note);
+    const it = items.get(k); if (it) Object.assign(it, await store.getPrice(card.id, variant));
+    return note;
+  })().finally(() => working.delete(k)));
+  return working.get(k);
+}
+
+// ---------- card sheet: picture, variant, values, confirm ----------
+function openCard(card, preset) {
+  let variant = preset || (card.variants.length === 1 ? card.variants[0] : null), qty = 1, val = null, run = 0, form = null, note = null, noteError = null;
+  const owned = v => items.get(keyOf(card.id, v))?.qty || 0;
+
+  function got(p) {
+    const it = items.get(keyOf(card.id, variant)); if (it) Object.assign(it, p);
+    val = p;
+  }
+  async function load() {
+    const mine = ++run;
+    val = null; form = null; noteError = null; note = store.getNote(card.id, variant); draw();
+    try { const p = await store.getPrice(card.id, variant); if (mine === run) { got(p); draw(); } }
+    catch (e) { if (mine === run) { val = { error: e.message }; draw(); } }
+  }
+  async function look() {
+    const mine = run, v = variant;
+    noteError = null; const job = investigate(card, v); draw();
+    try { const n = await job; if (mine === run && sheet.open) { note = n; got(await store.getPrice(card.id, v)); } } catch (e) { noteError = e.message; }
+    if (mine === run && sheet.open) draw();
+  }
+  function findings() {
+    const { key } = settings();
+    if (working.has(keyOf(card.id, variant))) return h('p', { class: 'note', role: 'status' }, 'Claude is searching for recent sales. This can take a minute, and you can carry on.');
+    if (!key && !note) return h('p', { class: 'soft' }, 'Claude can look up real sales of this card for you. Add your key under More.');
+    return h('div', { class: 'note' }, note && [h('strong', null, 'What Claude found'), h('p', null, note.summary),
+        !note.psa?.length && h('p', null, 'No PSA 10 sale could be confirmed, so no PSA 10 value was saved.'),
+        [['PSA 10 sales', note.psa], ['Ungraded sales', note.raw]].map(([t, l]) => l?.length > 0 && [h('p', null, h('b', null, t)), h('ul', { class: 'sales' }, l.map(s => h('li', null, `${usd(s.usd)}, ${day(s.at)}, `, link(s.url, s.source))))]),
+        note.dropped > 0 && h('p', { class: 'soft' }, `${plural(note.dropped, 'sale')} left out: too old, or the source or date could not be confirmed.`),
+        note.held.map((x, i) => h('p', { class: 'bad' }, `Claude found ${usd(x.entry.usd)} (${x.entry.kind === 'raw' ? 'ungraded' : 'PSA 10'}), but it was not saved. ${x.warnings.join(' ')} `,
+          h('button', { onclick: () => { try { got(store.savePrice({ ...x.entry, confirmed: true })); note = { ...note, held: note.held.filter((_, j) => j !== i) }; store.saveNote(card.id, variant, note); draw(); if (preset) show(); } catch (e) { fail(e); } } }, 'Save it anyway'))),
+        h('p', { class: 'soft' }, `${day(note.at)}, cost about ${usd(note.cost)}`)],
+      noteError && h('p', { class: 'bad', role: 'alert' }, noteError),
+      key && h('button', { onclick: look }, note ? 'Research again' : 'Research with Claude'));
+  }
+  function savePrice(confirmed) {
+    const f = form, usd = parseFloat(String(f.usd).replace(/[$,\s]/g, ''));
+    f.error = null; f.warnings = null;
+    try {
+      const p = store.savePrice({ card: card.id, variant, kind: f.kind, usd, source: f.source, basis: f.basis, confirmed });
+      if (p.warnings) f.warnings = p.warnings; else { got(p); form = null; if (preset) show(); }
+    } catch (e) { f.error = e.message; }
+    draw();
+  }
+  function choose(v) {
+    variant = v; const mine = run + 1;
+    load().then(() => { // research what was just entered, unless there is a recent answer
+      const s = settings(), fresh = t => t > Date.now() - MONTH;
+      if (mine === run && sheet.open && s.key && s.auto && !fresh(note?.at) && !(val?.psa_basis === 'sales' && fresh(val.psa_at))) look();
+    });
+  }
+
+  function change(delta) {
+    const v = variant;
+    try { setQty(card, v, delta, val); } catch (e) { return fail(e); }
+    if (preset) { owned(v) ? draw() : sheet.close(); return show(); }
+    sheet.close(); query = ''; show(); app.querySelector('input')?.focus();
+    toast(`Added ${card.name}. You have ${owned(v)}.`, 'Undo', () => { try { setQty(card, v, -delta); show(); } catch (e) { fail(e); } });
+  }
+
+  function values() {
+    if (!variant) return h('p', { class: 'soft' }, 'Pick the variant that matches your card to see its value.');
+    const box = (kind, title, usdValue, source, at, basis) => h('div', null, h('span', { class: 'soft' }, title),
+      h('strong', null, !val ? '…' : usdValue == null ? 'No price' : usd(usdValue)),
+      source && h('span', { class: 'soft' }, `${source}, ${day(at)}`), source && h('br'), basis && h('span', { class: basis === 'sales' ? 'soft' : 'soft bad' }, BASES[basis]), basis && h('br'),
+      val && !val.error && h('button', { class: 'link', onclick: () => { form = { kind, usd: '', source: 'PriceCharting', basis: '' }; draw(); $('usd').focus(); } }, usdValue == null ? 'Add price' : 'Update'));
+    return [h('div', { class: 'vals' }, box('raw', 'Pack-fresh, ungraded', val?.raw_usd, val?.raw_source, val?.raw_at), box('psa10', 'Graded PSA 10', val?.psa_usd, val?.psa_source, val?.psa_at, val?.psa_basis)),
+      val?.error && h('p', { class: 'bad' }, val.error), form && priceForm(), findings(),
+      h('p', null, 'Check on ', link(priceChartingUrl(card, variant), 'PriceCharting'), ' or ', link(officialUrl(card), 'Pokemon.com'))];
+  }
+
+  function priceForm() {
+    const f = form;
+    return h('form', { class: 'entry', onsubmit: e => { e.preventDefault(); savePrice(false); } },
+      h('strong', null, f.kind === 'raw' ? 'Ungraded price' : 'PSA 10 price'),
+      h('div', { class: 'row' },
+        h('input', { id: 'usd', class: 'grow', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Price in dollars', autocomplete: 'off', value: f.usd, oninput: e => { f.usd = e.target.value; f.warnings = null; } }),
+        h('select', { class: 'grow', 'aria-label': 'Where the price came from', onchange: e => f.source = e.target.value }, SOURCES.map(x => h('option', { selected: x === f.source }, x)))),
+      f.kind === 'psa10' && h('select', { 'aria-label': 'How many sales', onchange: e => f.basis = e.target.value }, h('option', { value: '', selected: !f.basis }, 'How many PSA 10 sales?'), Object.entries(BASES).map(([v, t]) => h('option', { value: v, selected: v === f.basis }, t))),
+      f.error && h('p', { class: 'bad', role: 'alert' }, f.error),
+      f.warnings && h('p', { class: 'bad', role: 'alert' }, f.warnings.join(' '), ' Is it right?'),
+      h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { form = null; draw(); } }, 'Cancel'),
+        f.warnings ? h('button', { type: 'button', class: 'go grow', onclick: () => savePrice(true) }, 'Yes, save it') : h('button', { class: 'go grow' }, 'Save price')));
+  }
+
+  function draw() {
+    const top = sheet.scrollTop, have = variant ? owned(variant) : 0;
+    const step = (out, less, more) => h('div', { class: 'step' }, h('button', { 'aria-label': 'One fewer', onclick: less }, '−'), h('output', null, out), h('button', { 'aria-label': 'One more', onclick: more }, '+'));
+    sheet.replaceChildren(h('div', { class: 'sheet' },
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h2', null, card.name),
+        h('span', { class: 'soft' }, `${card.set.name} · ${numberText(card)}${card.rarity ? ' · ' + card.rarity : ''}`)),
+        h('button', { onclick: () => sheet.close() }, 'Close')),
+      picture(card, variant, true),
+      /^(holo|reverse)/.test(variant || '') && h('p', { class: 'soft', style: 'text-align:center' }, 'Foil effect is an illustration.'),
+      !preset && h('strong', null, card.variants.length > 1 ? 'Which one do you have?' : 'Variant'),
+      preset ? h('p', null, h('strong', null, variantLabel(variant))) : h('div', { class: 'chips' }, card.variants.map(v =>
+        h('button', { 'aria-pressed': String(v === variant), onclick: () => choose(v) }, variantLabel(v) + (owned(v) ? ` (have ${owned(v)})` : '')))),
+      values(),
+      h('div', { class: 'foot row' }, preset
+        ? [h('span', { class: 'grow' }, 'Copies you have'), step(have, () => change(-1), () => change(1))]
+        : [step(qty, () => { qty = Math.max(1, qty - 1); draw(); }, () => { qty = Math.min(99, qty + 1); draw(); }),
+           h('button', { class: 'go grow', disabled: !variant, onclick: () => change(qty) }, variant ? 'Yes, this is my card' : 'Choose a variant')])));
+    sheet.scrollTop = top;
+  }
+  draw(); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0;
+  if (variant) preset ? load() : choose(variant);
+}
+sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
+
+function setQty(card, variant, delta, val) {
+  const qty = store.addCopies(card.id, variant, delta);
+  const k = keyOf(card.id, variant);
+  if (qty) items.set(k, { ...(items.get(k) || val || {}), card: card.id, variant, qty, updated: Date.now() }); else items.delete(k);
+}
+
+// ---------- screens ----------
+const owned = () => [...items.values()].map(i => ({ ...i, c: cat.byId.get(i.card) })).filter(i => i.c);
+
+function cardRow(c, variant, right, click) {
+  return h('li', null, h('button', { onclick: click }, picture(c, variant),
+    h('span', null, h('b', null, c.name), h('span', { class: 'soft' }, `${c.set.name} · ${numberText(c)}`), variant && h('span', { class: 'soft' }, h('br'), variantLabel(variant))),
+    h('span', { class: 'num' }, right)));
+}
+
+function addScreen() {
+  const out = h('div', { class: 'body' });
+  const results = () => {
+    const { hits, total } = search(cat, query);
+    const have = new Map(); for (const i of items.values()) have.set(i.card, (have.get(i.card) || 0) + i.qty);
+    out.replaceChildren(...!query.trim()
+      ? [h('p', { class: 'empty' }, 'Type a name, a number, or both. Try “charizard 4/102”. The number is at the bottom of the card.'), installCard() || '']
+      : !total ? [h('p', { class: 'empty' }, 'No card matches. Try just the name, or just the number.')]
+      : [h('p', { class: 'soft' }, total > hits.length ? `Showing ${hits.length} of ${total.toLocaleString()}. Add the card number to narrow it down.` : plural(total, 'match').replace('matchs', 'matches')),
+         h('ul', { class: 'list' }, hits.map(c => cardRow(c, null, have.get(c.id) ? `Have ${have.get(c.id)}` : '', () => openCard(c))))]);
+  };
+  results();
+  return [h('header', { class: 'top' }, h('h1', null, 'Add a card'),
+    h('input', { id: 'q', type: 'search', value: query, placeholder: 'Name and number', 'aria-label': 'Card name and number', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', oninput: e => { query = e.target.value; results(); } })), out];
+}
+
+function binderScreen() {
+  const all = owned(), total = all.reduce((s, i) => s + i.qty, 0), worth = all.reduce((s, i) => s + (i.raw_usd || 0) * i.qty, 0);
+  const real = all.reduce((s, i) => s + ((i.psa_usd || 0) * i.qty), 0);
+  const missing = all.filter(i => i.raw_usd == null).length, out = h('div', { class: 'body' });
+  const list = () => {
+    const f = find.trim() && new Set(search(cat, find, Infinity).hits.map(c => c.id));
+    const shown = all.filter(i => (filter === 'dupes' ? i.qty > 1 : filter === 'top' ? i.psa_usd != null : true) && (!f || f.has(i.card)));
+    shown.sort({ recent: (a, b) => b.updated - a.updated, value: (a, b) => (b.raw_usd || 0) - (a.raw_usd || 0), psa: (a, b) => (b.psa_usd || 0) - (a.psa_usd || 0),
+      name: (a, b) => a.c.name.localeCompare(b.c.name), set: (a, b) => a.c.set.i - b.c.set.i || a.c.set.cards.indexOf(a.c) - b.c.set.cards.indexOf(b.c) }[filter === 'top' ? 'psa' : sort]);
+    if (filter === 'top') shown.splice(10);
+    out.replaceChildren(shown.length
+      ? h('ul', { class: 'list' }, shown.map(i => cardRow(i.c, i.variant, [h('b', null, usd(i.raw_usd)), i.psa_usd != null && h('span', { class: 'soft' }, `PSA 10 ${usd(i.psa_usd)}`, h('br')),
+          h('span', { class: 'soft' }, filter === 'dupes' ? `${i.qty - 1} to trade` : `× ${i.qty}`)], () => openCard(i.c, i.variant))))
+      : h('p', { class: 'empty' }, !all.length ? 'Your binder is empty. Add your first card.' : filter === 'dupes' && !f ? 'No duplicates yet. Extra copies of the same card and variant show up here.' : 'Nothing matches.'));
+  };
+  list();
+  const pick = (value, set, opts, label) => h('select', { 'aria-label': label, onchange: e => { set(e.target.value); list(); } }, opts.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
+  return [h('header', { class: 'top' },
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, usd(worth)), h('span', { class: 'soft' }, `${plural(total, 'card')}, ungraded value${missing ? `. ${missing} without a price` : ''}`), real > 0 && h('span', { class: 'soft' }, h('br'), `${usd(real)} if PSA 10, from real sales only`)),
+      h('button', { disabled: !all.length, onclick: async e => { const b = e.target; b.disabled = true; try { await exportExcel(); } catch (x) { fail(x); } b.disabled = false; } }, 'Excel')),
+    h('input', { id: 'find', type: 'search', value: find, placeholder: 'Find in my binder', 'aria-label': 'Find in my binder', oninput: e => { find = e.target.value; list(); } }),
+    h('div', { class: 'row', style: 'margin-top:8px' },
+      pick(filter, v => filter = v, [['all', 'All cards'], ['dupes', 'Duplicates to trade'], ['top', 'Top 10 by PSA 10']], 'Show'),
+      pick(sort, v => sort = v, [['recent', 'Newest'], ['value', 'Value'], ['psa', 'PSA 10 value'], ['name', 'Name'], ['set', 'Set order']], 'Sort by'))), out];
+}
+
+function progress() {
+  const m = new Map(); for (const i of owned()) (m.get(i.c.set) || m.set(i.c.set, new Set()).get(i.c.set)).add(i.card);
+  return m;
+}
+function setsScreen() {
+  const mine = progress();
+  if (openSet) {
+    const got = mine.get(openSet) || new Set(), all = openSet.cards;
+    return [h('header', { class: 'top' }, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, openSet.name), h('span', { class: 'soft' }, `${openSet.serie} · ${got.size} of ${all.length} cards`)),
+      h('button', { onclick: () => { openSet = null; show(); } }, 'All sets'))),
+      h('div', { class: 'body grid' }, all.map(c => h('button', { class: got.has(c.id) ? '' : 'no', 'aria-label': `${c.name} ${c.number}, ${got.has(c.id) ? 'owned' : 'missing'}`, onclick: () => openCard(c) }, picture(c), `${c.number} ${c.name}`)))];
+  }
+  const out = h('div', { class: 'body' });
+  const list = () => {
+    const w = setQuery.trim().toLowerCase();
+    const l = cat.sets.filter(s => s.cards.length && (!w || `${s.name} ${s.serie}`.toLowerCase().includes(w))).reverse().sort((a, b) => mine.has(b) - mine.has(a));
+    out.replaceChildren(h('ul', { class: 'list sets' }, l.map(s => { const n = mine.get(s)?.size || 0;
+      return h('li', null, h('button', { onclick: () => { openSet = s; show(); scrollTo(0, 0); } }, h('span', null, h('b', null, s.name), h('span', { class: 'soft' }, `${s.serie} · ${s.date.slice(0, 4)}`), n > 0 && h('div', { class: 'bar' }, h('i', { style: `width:${n / s.cards.length * 100}%` }))), h('span', { class: 'num' }, `${n}/${s.cards.length}`))); })));
+  };
+  list();
+  return [h('header', { class: 'top' }, h('h1', null, 'Sets'), h('input', { id: 'sq', type: 'search', value: setQuery, placeholder: 'Find a set', 'aria-label': 'Find a set', oninput: e => { setQuery = e.target.value; list(); } })), out];
+}
+
+// ---------- installing as an app ----------
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (cat && !sheet.open && (tab === 'more' || (tab === 'add' && !query))) show(); });
+addEventListener('appinstalled', () => { installPrompt = null; if (cat && !sheet.open) show(); });
+function installCard() {
+  if (installed()) return null;
+  const canAsk = !!installPrompt;
+  return h('div', { class: 'install' }, h('strong', null, 'Install Card Binder as an app'),
+    h('p', { class: 'soft' }, canAsk ? 'It gets its own icon with your other apps and opens full screen.'
+      : apple ? 'In Safari, tap Share, then Add to Home Screen. Open it from that icon before you add cards, because the app and Safari save separately.'
+      : 'On a phone or tablet, open your browser’s menu and choose Install app or Add to Home screen.'),
+    canAsk && h('button', { class: 'go', onclick: async () => { const p = installPrompt; installPrompt = null; await p.prompt(); show(); } }, 'Install'));
+}
+
+function claudeSettings() {
+  const s = settings(), info = h('p', { class: 'soft' }, s.key
+    ? 'Your key is saved on this phone only, and is not in backups. Each card researched is charged to your Claude Console account.'
+    : 'Claude can search the web for recent sales when you enter a card. This uses your own Claude Console key and is charged to that account, usually about 8 to 25 cents a card.');
+  return [h('h3', null, 'Research by Claude'), info, s.key
+    ? h('div', null, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.auto, onchange: e => saveSettings({ ...s, auto: e.target.checked }) }), 'Research each card as I enter it'),
+        h('button', { onclick: () => { saveSettings({ key: '' }); show(); } }, 'Remove my key'))
+    : h('form', { class: 'row', onsubmit: e => { e.preventDefault(); const key = e.target.key.value.trim(); if (!/^sk-ant-\S{20,}$/.test(key)) return toast('That does not look like a Claude key. It starts with sk-ant-.'); saveSettings({ key, auto: true }); show(); toast('Key saved on this phone.'); } },
+        h('input', { name: 'key', type: 'password', autocomplete: 'off', placeholder: 'sk-ant-…', 'aria-label': 'Claude Console key', required: true }), h('button', { class: 'go' }, 'Save'))];
+}
+
+function moreScreen() {
+  const last = store.lastBackup();
+  return [h('header', { class: 'top' }, h('h1', null, 'More')), h('div', { class: 'body' }, installCard() || '',
+    ...claudeSettings(),
+    h('h3', null, 'Back up'), h('p', { class: 'soft' }, `Your cards are saved only on this phone, in this app. Keep a backup file in case the phone is lost or its browser data is cleared. ${last ? `Last backup ${day(last)}.` : 'No backup yet.'}`),
+    h('button', { class: 'go', disabled: !items.size, onclick: async () => { try { if (await giveFile(new Blob([JSON.stringify(store.makeBackup())], { type: 'application/json' }), 'json')) { store.markBackup(); show(); } } catch (e) { fail(e); } } }, 'Save a backup'),
+    h('h3', null, 'Load a file'), h('p', { class: 'soft' }, 'Load a backup or card list. Cards already in this binder are left as they are.'),
+    h('input', { id: 'file', type: 'file', accept: '.json,application/json', 'aria-label': 'Backup or card list file', onchange: e => importFile(e.target.files[0]) }),
+    h('h3', null, 'About'), h('p', { class: 'soft' }, `${cat.cards.length.toLocaleString()} cards in ${cat.sets.length} sets, updated ${cat.built}. Card data and pictures from TCGdex. Not affiliated with Nintendo or The Pokémon Company.`))];
+}
+
+const readItems = () => { items = new Map(store.listItems().map(i => [keyOf(i.card, i.variant), i])); };
+async function importFile(file) {
+  if (!file) return;
+  try {
+    const { items: added } = store.importData(await file.text().then(JSON.parse).catch(() => null));
+    navigator.storage?.persist?.();
+    readItems(); tab = 'binder'; show(); toast(`Added ${plural(added, 'different card')} to your binder.`); refreshPrices();
+  } catch (e) { fail(e); }
+}
+
+/** Hand a file to the phone's share sheet, or download it. False if the person cancelled. */
+async function giveFile(blob, ext) {
+  const file = new File([blob], `Card Binder ${new Date().toLocaleDateString('en-CA')}.${ext}`, { type: blob.type });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const a = h('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+
+const TABS = { add: ['Add', addScreen], binder: ['Binder', binderScreen], sets: ['Sets', setsScreen], more: ['More', moreScreen] };
+function show() {
+  app.replaceChildren(...TABS[tab][1]());
+  $('tabs').hidden = false;
+  $('tabs').replaceChildren(...Object.entries(TABS).map(([k, [label]]) => h('button', { 'aria-current': k === tab ? 'page' : null, onclick: () => { if (k === tab) openSet = null; tab = k; show(); scrollTo(0, 0); } }, label)));
+}
+
+// ---------- Excel: a summary, then one tab per set split into have and don't have ----------
+async function exportExcel() {
+  const saved = new Map(store.listPrices().map(p => [keyOf(p.card, p.variant), p]));
+  const all = owned(), mine = progress(), when = t => t ? new Date(t).toLocaleDateString('en-CA') : '';
+  const byPsa = (a, b) => (b.psa_usd || 0) - (a.psa_usd || 0) || (b.raw_usd || 0) - (a.raw_usd || 0);
+  const COLS = ['Card', 'Number', 'Variant', 'Ungraded value', 'PSA 10 value', 'PSA 10 basis', 'Copies', 'Spare to trade', 'Rarity', 'Ungraded source', 'Ungraded checked', 'PSA 10 source', 'PSA 10 checked', 'Link'];
+  const W = [28, 10, 30, 15, 14, 24, 8, 14, 22, 17, 17, 15, 15, 8], bold = a => a.map(b => ({ b }));
+  const line = (c, v, p, qty) => [c.name, numberText(c), variantLabel(v), { usd: p?.raw_usd }, { usd: p?.psa_usd }, BASES[p?.psa_basis] || '', qty || '', qty > 1 ? qty - 1 : '', c.rarity,
+    p?.raw_source, when(p?.raw_at), p?.psa_source, when(p?.psa_at), { url: priceChartingUrl(c, v), text: 'View' }];
+  const sum = (l, f) => ({ usd: l.reduce((s, i) => s + (f(i) || 0) * i.qty, 0) }), count = l => l.reduce((s, i) => s + i.qty, 0);
+  const real = all.filter(i => i.psa_basis === 'sales'), few = all.filter(i => i.psa_basis === 'thin'), spare = all.filter(i => i.qty > 1).map(i => ({ ...i, qty: i.qty - 1 }));
+  const used = new Set(['summary', 'all cards']);
+  const tabName = n => { const base = n.replace(/[\[\]:*?\/\\']/g, '').slice(0, 27); let t = base, k = 2; while (used.has(t.toLowerCase())) t = `${base} ${k++}`; used.add(t.toLowerCase()); return t; };
+  const sets = cat.sets.filter(s => mine.has(s)).reverse();
+  const blob = workbook([
+    { name: 'Summary', widths: [44, 24, 16, 16, 26], rows: [
+      bold(['My collection', 'Value', 'Copies']),
+      ['Ungraded value today', sum(all, i => i.raw_usd), count(all)],
+      ['PSA 10 value backed by 3 or more sales', sum(real, i => i.psa_usd), count(real)],
+      ['PSA 10 value backed by only 1 or 2 sales', sum(few, i => i.psa_usd), count(few)],
+      ['Spares to trade, ungraded', sum(spare, i => i.raw_usd), count(spare)], [],
+      bold(['Top 10 by PSA 10 value', 'Set', 'PSA 10', 'Ungraded', 'PSA 10 basis']),
+      ...all.filter(i => i.psa_usd != null).sort(byPsa).slice(0, 10).map(i => [`${i.c.name} ${numberText(i.c)}, ${variantLabel(i.variant)}`, i.c.set.name, { usd: i.psa_usd }, { usd: i.raw_usd }, BASES[i.psa_basis] || '']), [],
+      bold(['Set progress', 'Series', 'Have', 'Cards', 'Complete %']),
+      ...sets.map(s => [s.name, s.serie, mine.get(s).size, s.cards.length, Math.round(mine.get(s).size / s.cards.length * 1000) / 10]), [],
+      ['PSA 10 values only apply if a card is graded and comes back a 10. Blank means no real sale has been confirmed.']] },
+    { name: 'All cards', widths: [24, ...W], filter: true, rows: [bold(['Set', ...COLS]), ...all.sort(byPsa).map(i => [i.c.set.name, ...line(i.c, i.variant, i, i.qty)])] },
+    ...sets.map(s => {
+      const have = all.filter(i => i.c.set === s).sort(byPsa);
+      const need = s.cards.filter(c => !mine.get(s).has(c.id)).map(c => ({ c, p: saved.get(keyOf(c.id, c.variants[0])) })).sort((a, b) => byPsa(a.p || {}, b.p || {}));
+      return { name: tabName(s.name), widths: W, rows: [bold(['Cards I have']), bold(COLS), ...have.map(i => line(i.c, i.variant, i, i.qty)), [], bold(["Cards I don't have"]), bold(COLS), ...need.map(({ c, p }) => line(c, c.variants[0], p, 0))] };
+    }),
+  ]);
+  await giveFile(blob, 'xlsx');
+}
+
+/** Refresh day-old ungraded prices in the background, a few at a time. */
+async function refreshPrices() {
+  const old = [...items.values()].filter(i => !(i.looked > Date.now() - DAY)).slice(0, 200);
+  if (!old.length) return;
+  await Promise.all([0, 1, 2, 3].map(async () => { for (let i; (i = old.pop());) try {
+    const p = await store.getPrice(i.card, i.variant); Object.assign(i, p);
+  } catch { return; } }));
+  if (tab === 'binder' && !sheet.open && document.activeElement?.tagName !== 'INPUT') show();
+}
+
+/** Another tab changed the binder. Never redraw under someone's fingers. */
+function refresh() {
+  if (!cat) return;
+  readItems();
+  if (!sheet.open && !/INPUT|SELECT/.test(document.activeElement?.tagName)) show();
+}
+
+async function start() {
+  try {
+    const r = await fetch('data/catalog.json').catch(() => null);
+    if (!r?.ok) throw new Error('The card list did not load. Check your internet and try again.');
+    cat = prepare(await r.json());
+    readItems();
+    show(); refreshPrices();
+  } catch (e) { app.replaceChildren(h('div', { class: 'empty' }, h('p', null, e.message), h('button', { class: 'go', onclick: start }, 'Try again'))); }
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+addEventListener('storage', refresh);
+start();

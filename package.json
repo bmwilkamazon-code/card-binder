@@ -1,0 +1,10 @@
+{
+  "name": "card-binder",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "catalog": "node scripts/build-catalog.mjs",
+    "dev": "python -m http.server 8787 --bind 127.0.0.1 --directory docs",
+    "test": "node --test"
+  }
+}

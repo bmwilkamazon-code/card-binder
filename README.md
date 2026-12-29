@@ -1,0 +1,43 @@
+# Card Binder
+
+A phone-friendly Pokémon card collection tracker with its own card database.
+There are no logins. Each person's cards are saved only on their own phone and are never sent anywhere.
+
+## Try it on this PC
+`npm run dev`, then open http://localhost:8787
+
+## Put it online (GitHub Pages)
+The app is the `docs` folder. In the repository's Settings, Pages, publish the `main` branch from `/docs`.
+
+Then install it on each phone or tablet:
+- **Android:** open the address in Chrome and tap Install. It appears with the other apps.
+- **iPhone or iPad:** open it in Safari, tap Share, then Add to Home Screen. Open it from that icon **before** adding cards, because the app and Safari save separately.
+
+It opens without a connection too, but prices need the internet.
+
+## Your existing cards
+`my-cards.json` holds the collection and prices from the earlier tracker. Send it to your phone, then choose it under More, Load a file.
+It is not part of the website, so other people do not see it.
+
+## Research by Claude
+Under More, paste a key from the Claude Console. When you enter a card, Claude searches the web for completed sales and lists each one with its price, date and page.
+The app, not Claude, works out the value: the middle price of up to ten sales from the past year. A sale counts only if it is dated, comes from PriceCharting, PSA, Card Ladder, eBay or TCGplayer, and the search really returned that page. With no confirmed sale there is no value.
+Each person uses their own key. Never put a key in these files. Use one made just for this app, in its own workspace with a low spending limit.
+`docs/anthropic.js` is Anthropic's official JavaScript library, bundled with esbuild (Apache-2.0 licence).
+
+## Backups
+More, Save a backup makes a file with every card and price. Clearing the browser's data or losing the phone erases the binder, so keep a recent one.
+To move to a new phone, load the backup there.
+
+## Prices
+Each price keeps its source and date, and the last 20 are kept as history.
+- Ungraded: TCGplayer's market price, checked once a day. You can also enter one by hand.
+- PSA 10: tap "PriceCharting" on a card to look it up, then "Add price".
+- A price that looks wrong (PSA 10 below ungraded, or far from the last one) is questioned before it is saved.
+- PSA 10 values come only from real sales and say whether there were 3 or more, or only 1 or 2. Guide estimates are not shown or counted.
+
+## Update the card database
+`npm run catalog` downloads the newest sets from TCGdex (about 20 seconds), then commit and push.
+Cards missing from TCGdex go in `scripts/extra-cards.json`.
+
+`npm test` runs the checks.

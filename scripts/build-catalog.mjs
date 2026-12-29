@@ -1,0 +1,64 @@
+// Builds our own card database from TCGdex (open data, MIT licence).
+//   data/cards-full.json      everything, for later features such as deck advice
+//   docs/data/catalog.json  the compact copy the phone searches
+import { writeFile, readFile, mkdir } from 'node:fs/promises';
+import { variantKey, variantsOf } from '../docs/variants.js';
+
+const API = 'https://api.tcgdex.net/v2', PAGE = 250;
+const FIELDS = `id localId name image category hp types stage evolveFrom regulationMark
+  legal{standard expanded} set{id} variants{normal reverse holo firstEdition wPromo}
+  variants_detailed{type subtype size foil stamp}`;
+
+async function get(url, init) {
+  for (let i = 1; ; i++) {
+    try {
+      const r = await fetch(url, { ...init, signal: AbortSignal.timeout(60000) });
+      if (!r.ok) throw new Error(`${r.status} from ${url}`);
+      return await r.json();
+    } catch (e) { if (i === 4) throw e; await new Promise(r => setTimeout(r, 1500 * i)); }
+  }
+}
+const gql = (page, fields) => get(`${API}/graphql`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query: `{cards(filters:{name:""},pagination:{page:${page},itemsPerPage:${PAGE}}){${fields}}}` }) });
+
+const setList = await get(`${API}/en/sets`);
+const sets = [];
+for (let i = 0; i < setList.length; i += 6)
+  sets.push(...await Promise.all(setList.slice(i, i + 6).map(s => get(`${API}/en/sets/${encodeURIComponent(s.id)}`))));
+// Sets TCGdex does not have yet, kept by hand in extra-cards.json: [number, name, finish].
+const extra = JSON.parse(await readFile(new URL('extra-cards.json', import.meta.url))).filter(x => !sets.some(s => s.id === x.id))
+  .map(x => ({ ...x, cardCount: { official: x.official }, cards: x.cards.map(([localId, name, type]) => ({ id: `${x.id}-${localId}`, localId, name, set: { id: x.id }, variants_detailed: [{ type }] })) }));
+sets.push(...extra);
+const physical = sets.filter(s => s.serie?.id !== 'tcgp').sort((a, b) => (a.releaseDate || '').localeCompare(b.releaseDate || ''));
+const setIndex = new Map(physical.map((s, i) => [s.id, i]));
+
+const cards = new Map();
+for (let page = 1; ; page++) {
+  // Rarity can be empty upstream, which GraphQL reports as an error beside usable data.
+  const { data } = await gql(page, FIELDS + ' rarity');
+  const list = data?.cards ?? (await gql(page, FIELDS)).data?.cards;
+  if (!list) throw new Error(`Page ${page} could not be read`);
+  for (const c of list) if (c && setIndex.has(c.set.id)) cards.set(c.id, c);
+  process.stdout.write(`\r${cards.size} cards`);
+  if (list.length < PAGE) break;
+}
+for (const x of extra) for (const c of x.cards) cards.set(c.id, c);
+const expected = physical.reduce((n, s) => n + s.cards.length, 0);
+console.log(`\nExpected ${expected}, got ${cards.size}`);
+if (cards.size < expected * 0.99) throw new Error('Too many cards missing; keeping the old catalogue.');
+
+const table = () => { const m = new Map(); return { list: m, at: v => (m.has(v) || m.set(v, m.size), m.get(v)) }; };
+const rarities = table(), variants = table();
+const rows = [...cards.values()].map(c => {
+  const s = physical[setIndex.get(c.set.id)];
+  const usual = `https://assets.tcgdex.net/en/${s.serie.id}/${s.id}/${c.localId}`;
+  return [c.id, c.localId, c.name, setIndex.get(c.set.id), rarities.at(c.rarity && c.rarity !== 'None' ? c.rarity : ''),
+    !c.image ? 0 : c.image === usual ? 1 : c.image, variantsOf(c).map(v => variants.at(variantKey(v)))];
+});
+const out = { built: new Date().toISOString().slice(0, 10),
+  sets: physical.map(s => [s.id, s.name, s.serie.id, s.serie.name, s.releaseDate || '', s.cardCount?.official ?? 0]),
+  rarities: [...rarities.list.keys()], variants: [...variants.list.keys()], cards: rows };
+await mkdir('data', { recursive: true });
+await writeFile('data/cards-full.json', JSON.stringify([...cards.values()]));
+await writeFile('docs/data/catalog.json', JSON.stringify(out));
+console.log(`${physical.length} sets, ${rows.length} cards, ${out.variants.length} kinds of variant, ${rows.filter(r => !r[5]).length} without a picture`);

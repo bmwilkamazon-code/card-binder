@@ -1,0 +1,184 @@
+[
+ {
+  "id": "clc",
+  "name": "TCG Classic: Charizard",
+  "serie": {
+   "id": "extra",
+   "name": "Trading Card Game Classic"
+  },
+  "releaseDate": "2023-11-17",
+  "official": 34,
+  "cards": [
+   [
+    "001",
+    "Charmander",
+    "holo"
+   ],
+   [
+    "002",
+    "Charmeleon",
+    "holo"
+   ],
+   [
+    "003",
+    "Charizard",
+    "holo"
+   ],
+   [
+    "004",
+    "Ponyta",
+    "holo"
+   ],
+   [
+    "005",
+    "Rapidash",
+    "holo"
+   ],
+   [
+    "006",
+    "Magmar",
+    "holo"
+   ],
+   [
+    "007",
+    "Ho-Oh ex",
+    "holo"
+   ],
+   [
+    "008",
+    "Pikachu",
+    "holo"
+   ],
+   [
+    "009",
+    "Raichu",
+    "holo"
+   ],
+   [
+    "010",
+    "Voltorb",
+    "holo"
+   ],
+   [
+    "011",
+    "Electrode",
+    "holo"
+   ],
+   [
+    "012",
+    "Zapdos",
+    "holo"
+   ],
+   [
+    "013",
+    "Clefairy",
+    "holo"
+   ],
+   [
+    "014",
+    "Clefable",
+    "holo"
+   ],
+   [
+    "015",
+    "Dunsparce",
+    "holo"
+   ],
+   [
+    "016",
+    "Stantler",
+    "holo"
+   ],
+   [
+    "017",
+    "Miltank",
+    "holo"
+   ],
+   [
+    "018",
+    "Bill",
+    "holo"
+   ],
+   [
+    "019",
+    "Boss's Orders",
+    "holo"
+   ],
+   [
+    "020",
+    "Computer Search",
+    "holo"
+   ],
+   [
+    "021",
+    "Poke Ball",
+    "holo"
+   ],
+   [
+    "022",
+    "Pokemon Fan Club",
+    "holo"
+   ],
+   [
+    "023",
+    "Professor Oak",
+    "holo"
+   ],
+   [
+    "024",
+    "Rare Candy",
+    "holo"
+   ],
+   [
+    "025",
+    "Rocket's Admin.",
+    "holo"
+   ],
+   [
+    "026",
+    "Scorching Charcoal",
+    "holo"
+   ],
+   [
+    "027",
+    "Super Rod",
+    "holo"
+   ],
+   [
+    "028",
+    "Super Scoop Up",
+    "holo"
+   ],
+   [
+    "029",
+    "Switch",
+    "holo"
+   ],
+   [
+    "030",
+    "Ultra Ball",
+    "holo"
+   ],
+   [
+    "031",
+    "VS Seeker",
+    "holo"
+   ],
+   [
+    "032",
+    "Double Colorless Energy",
+    "holo"
+   ],
+   [
+    "033",
+    "Fire Energy",
+    "holo"
+   ],
+   [
+    "034",
+    "Lightning Energy",
+    "holo"
+   ]
+  ]
+ }
+]
