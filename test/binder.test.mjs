@@ -156,3 +156,15 @@ test('deck advice accepts cards with no printed text, but not cards that fail to
     await assert.rejects(deckAdvice({}, list, [], 'Standard'), e => !/could not be loaded/.test(e.message));
   } finally { globalThis.fetch = old; }
 });
+test('a trade rating is kept only when its dollar amounts are in the facts', async () => {
+  const { readRating } = await import('../docs/research.js'), facts = 'give $1,047.87, get $0.24';
+  const run = o => readRating([{ type: 'text', text: JSON.stringify({ rating: 'poor', verdict: 'You give $1047.87.', good_points: [], concerns: ['You get $0.24.', 'It could reach $5,000 soon.'], ...o }) }], facts);
+  assert.deepEqual(run({}).bad, ['You get $0.24.']);
+  assert.throws(() => run({ verdict: 'Worth $9.' })); assert.throws(() => run({ rating: 'superb' }));
+});
+test('changing a trade clears its rating', async () => {
+  let mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } };
+  const s = await import('../docs/store.js');
+  s.setTradeLine('give', 'base1-4', 'holo', 1); s.saveRating({ rating: 'fair' }); assert.equal(s.getTrade().rating.rating, 'fair');
+  s.setTradeLine('get', 'swsh3-136', 'normal', 1); assert.equal(s.getTrade().rating, undefined);
+});

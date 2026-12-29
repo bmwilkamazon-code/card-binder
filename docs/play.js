@@ -45,7 +45,7 @@ export function swapIsSound(cat, deck, out, into) {
 export function compareTrade(cat, { give, get }, count, decks) {
   const sum = l => Math.round(l.reduce((s, x) => s + (x.usd || 0) * x.qty, 0) * 100) / 100, unpriced = [...give, ...get].filter(x => x.usd == null);
   const after = new Map(count);
-  for (const x of give) after.set(x.c.id, (after.get(x.c.id) || 0) - x.qty);
+  for (const x of give) after.set(x.c.id, Math.max(0, (after.get(x.c.id) || 0) - x.qty));
   for (const x of get) after.set(x.c.id, (after.get(x.c.id) || 0) + x.qty);
   const touched = [...new Set([...give, ...get].map(x => x.c))], has = (m, c) => (m.get(c.id) || 0) > 0;
   const size = (m, s) => s.cards.filter(c => has(m, c)).length;

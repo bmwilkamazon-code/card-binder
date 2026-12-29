@@ -1,7 +1,7 @@
 # Card Binder
 
 A phone-friendly Pokémon card collection tracker with its own card database.
-There are no logins. Each person's cards are saved only on their own phone. The only time any of it is sent is when they use Claude: the card being researched, or a deck and up to 60 spare cards when they ask for deck advice.
+There are no logins. Each person's cards are saved only on their own phone. The only time any of it is sent is when they use Claude: the card being researched, a trade they ask it to rate, or a deck and up to 60 spare cards when they ask for deck advice.
 
 ## Try it on this PC
 `npm run dev`, then open http://localhost:8787
@@ -28,6 +28,8 @@ Each person uses their own key. Never put a key in these files. Use one made jus
 ## Trade checker
 Add the cards on each side. It compares ungraded prices, rarity, set completion and the effect on saved decks. If a card has no price it says so instead of guessing.
 "We traded" updates the binder in one step, with an Undo.
+
+Either side can be any card, owned or not. Turn on "Trade feedback from Claude" to have Claude rate a trade from Poor to Great. It sees only the facts on the screen, and any point quoting a dollar amount that is not among them is dropped.
 
 ## Decks
 Checks 60 cards, the four-copy limit, Basic Pokémon, ACE SPEC and Radiant limits, evolution lines and Standard or Expanded legality (from TCGdex, as of the last catalogue update).

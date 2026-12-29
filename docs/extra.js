@@ -1,6 +1,6 @@
 // The Trade and Decks screens.
 import { FORMATS, isLegal, copiesFor, checkDeck, compareTrade, swapIsSound } from './play.js';
-import { deckAdvice, settings } from './research.js';
+import { deckAdvice, rateTrade, RATINGS, settings, saveSettings } from './research.js';
 import { search } from './catalog.js';
 import { variantLabel } from './variants.js';
 import * as store from './store.js';
@@ -10,9 +10,9 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
   const step = (n, less, more, name) => h('div', { class: 'step' }, h('button', { 'aria-label': `One fewer ${name}`, onclick: less }, '−'), h('output', null, n), h('button', { 'aria-label': `One more ${name}`, onclick: more }, '+'));
   const attempt = fn => { try { fn(); } catch (e) { fail(e); } };
 
-  /** Search for a card in the sheet. With `mine`, only cards in the binder are offered. */
+  /** Search for a card in the sheet. With `mine`, the binder is listed until something is typed. */
   function pick(title, { mine, variants = true, legal }, done) {
-    const cat = getCat(), out = h('div'), finish = (c, v) => { sheet.close(); attempt(() => done(c, v)); show(); };
+    const cat = getCat(), have = counts(), out = h('div'), finish = (c, v) => { sheet.close(); attempt(() => done(c, v)); show(); };
     const own = [...getItems().values()].map(i => ({ ...i, c: cat.byId.get(i.card) })).filter(i => i.c);
     function choose(c) {
       if (!variants || c.variants.length === 1) return finish(c, c.variants[0]);
@@ -20,13 +20,13 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
       box.hidden = true;
     }
     function list(q) {
-      const hits = q.trim() ? search(cat, q, mine ? Infinity : 40).hits : null;
-      if (mine) {
-        const at = hits && new Map(hits.map((c, i) => [c.id, i])), l = own.filter(i => !at || at.has(i.card)).sort((a, b) => at ? at.get(a.card) - at.get(b.card) : (b.qty > 1) - (a.qty > 1) || b.updated - a.updated).slice(0, 60);
-        return out.replaceChildren(l.length ? h('ul', { class: 'list' }, l.map(i => cardRow(i.c, i.variant, `× ${i.qty}`, () => finish(i.c, i.variant)))) : h('p', { class: 'empty' }, 'Nothing in your binder matches.'));
+      const hits = q.trim() ? search(cat, q, 40).hits : null;
+      if (mine && !hits) {
+        const l = own.sort((a, b) => (b.qty > 1) - (a.qty > 1) || b.updated - a.updated).slice(0, 60);
+        return out.replaceChildren(l.length ? h('ul', { class: 'list' }, l.map(i => cardRow(i.c, i.variant, `× ${i.qty}`, () => finish(i.c, i.variant)))) : h('p', { class: 'empty' }, 'Your binder is empty. Type the name and number of the card.'));
       }
       out.replaceChildren(!hits ? h('p', { class: 'empty' }, 'Type a name and number, such as “furret 136”.') : !hits.length ? h('p', { class: 'empty' }, 'No card matches.')
-        : h('ul', { class: 'list' }, hits.map(c => cardRow(c, null, legal && !legal(c) ? 'Not legal' : '', () => choose(c)))));
+        : h('ul', { class: 'list' }, hits.map(c => cardRow(c, null, legal && !legal(c) ? 'Not legal' : mine && have.get(c.id) ? `You have ${have.get(c.id)}` : '', () => choose(c)))));
     }
     const box = h('input', { type: 'search', 'aria-label': 'Card name and number', placeholder: 'Name and number', autocomplete: 'off', oninput: e => list(e.target.value) });
     sheet.replaceChildren(h('div', { class: 'sheet tall' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), h('button', { onclick: () => sheet.close() }, 'Close')), box, out));
@@ -44,16 +44,15 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
       busy.add(k); store.getPrice(x.card, x.variant).catch(() => {}).then(() => { busy.delete(k); tried.add(k); if (!busy.size && !sheet.open) { reload(); show('trade'); } });
     }
     const set = (side, x, qty) => attempt(() => { store.setTradeLine(side, x.card, x.variant, qty); show(); });
-    const side = (key, title, list, empty) => h('section', null, h('div', { class: 'row' }, h('h3', { class: 'grow' }, title), h('button', { onclick: () => pick(key === 'give' ? 'Card you give' : 'Card you get', { mine: key === 'give' }, (c, v) => {
-        const now = t[key].find(x => x.card === c.id && x.variant === v)?.qty || 0, own = items.get(`${c.id} ${v}`)?.qty || 0;
-        if (key === 'give' && now >= own) throw new Error(`You only have ${own} of that card.`);
+    const side = (key, title, list, empty) => h('section', null, h('div', { class: 'row' }, h('h3', { class: 'grow' }, title), h('button', { onclick: () => pick(key === 'give' ? 'Card you are trading away' : 'Card you are receiving', { mine: key === 'give' }, (c, v) => {
+        const now = t[key].find(x => x.card === c.id && x.variant === v)?.qty || 0;
         store.setTradeLine(key, c.id, v, now + 1); }) }, 'Add card')),
       list.length ? h('ul', { class: 'lines' }, list.map(x => { const own = items.get(`${x.card} ${x.variant}`)?.qty || 0; return h('li', null, picture(x.c, x.variant),
         h('div', null, h('b', null, x.c.name), h('div', { class: 'soft' }, `${x.c.set.name} · ${numberText(x.c)}`), h('div', { class: 'soft' }, `${variantLabel(x.variant)}${x.c.rarity ? ' · ' + x.c.rarity : ''}`),
           h('div', null, busy.has(`${x.card} ${x.variant}`) && x.usd == null ? 'Checking price…' : x.usd == null ? h('button', { class: 'link', onclick: () => openCard(x.c, x.variant) }, 'No price. Add or research one') : `${usd(x.usd)} each`, x.psa != null && h('span', { class: 'soft' }, ` · PSA 10 ${usd(x.psa)}`)),
-          key === 'give' && x.qty > own && h('div', { class: 'bad' }, `You have ${own}.`)),
-        step(x.qty, () => set(key, x, x.qty - 1), () => key === 'give' && x.qty >= own ? toast(`You only have ${own}.`) : set(key, x, x.qty + 1), x.c.name)); })) : h('p', { class: 'soft' }, empty));
-    const body = [side('give', 'You give', give, 'Add a card from your binder.'), side('get', 'You get', get, 'Add any card.')];
+          key === 'give' && x.qty > own && h('div', { class: 'bad' }, own ? `You have ${own} in your binder.` : 'Not in your binder.')),
+        step(x.qty, () => set(key, x, x.qty - 1), () => set(key, x, x.qty + 1), x.c.name)); })) : h('p', { class: 'soft' }, empty));
+    const body = [side('give', 'You give', give, 'Add the card you are trading away.'), side('get', 'You get', get, 'Add the card you are receiving.')];
     if (give.length && get.length) {
       const r = compareTrade(cat, { give, get }, counts(), store.listDecks()), short = give.some(x => x.qty > (items.get(`${x.card} ${x.variant}`)?.qty || 0));
       const rar = l => [...l.reduce((m, x) => m.set(x.c.rarity || 'Rarity not listed', (m.get(x.c.rarity || 'Rarity not listed') || 0) + x.qty), new Map())].map(([n, q]) => `${q} ${n}`).join(', ');
@@ -65,10 +64,36 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
         r.lost.length > 0 && h('p', { class: 'bad' }, `This is your last copy of ${r.lost.map(c => c.name).join(', ')}.`),
         h('h3', null, 'Your decks'), r.deckNotes.length ? r.deckNotes.map(n => h('p', { class: n.good ? null : 'bad' }, n.text)) : h('p', null, 'No effect on your decks or evolution lines.'),
         get.map(x => h('p', { class: 'soft' }, `${x.c.name}: ${isLegal(cat, x.c, 'standard') ? 'legal in Standard' : isLegal(cat, x.c, 'expanded') ? 'legal in Expanded, not Standard' : 'not listed as legal in Standard or Expanded'}`))),
+        ratingPanel(t, give, get, r, rar),
+        short && h('p', { class: 'soft' }, 'To update your binder with this trade, first add the cards you are giving to it.'),
         h('button', { class: 'go wide', disabled: short, onclick: () => attempt(() => { const undo = store.finishTrade(); reload(); show(); toast('Trade done. Your binder is updated.', 'Undo', () => attempt(() => { undo(); reload(); show(); })); }) }, 'We traded. Update my binder'));
     }
     if (give.length || get.length) body.push(h('button', { class: 'wide', onclick: () => attempt(() => { store.clearTrade(); show(); }) }, 'Clear this trade'));
     return [h('header', { class: 'top' }, h('h1', null, 'Trade checker')), h('div', { class: 'body' }, body)];
+  }
+
+  // ---------- Claude's rating of the trade ----------
+  let rating = false, rateProblem = null;
+  function ratingPanel(t, give, get, r, rar) {
+    const s = settings(), cat = getCat();
+    const line = x => `- ${x.qty} x ${x.c.name}, ${x.c.set.name} ${numberText(x.c)}, ${variantLabel(x.variant)}, rarity ${x.c.rarity || 'not listed'}, ungraded ${x.usd == null ? 'no price' : usd(x.usd) + ' each'}, PSA 10 ${x.psa == null ? 'no confirmed sales' : usd(x.psa)}, ${isLegal(cat, x.c, 'standard') ? 'Standard legal' : isLegal(cat, x.c, 'expanded') ? 'Expanded legal only' : 'not listed as tournament legal'}`;
+    const facts = ['You give', ...give.map(line), 'You get', ...get.map(line), `Ungraded totals: give ${usd(r.give)}, get ${usd(r.get)}, difference ${usd(Math.abs(r.diff))} ${r.diff < 0 ? 'against' : r.diff > 0 ? 'in favour of' : 'for'} the collector${r.even ? ' (within 10%, about even)' : ''}`,
+      `Rarity: give ${rar(give)}; get ${rar(get)}`, 'Set completion', ...(r.sets.length ? r.sets.map(x => `- ${x.set.name}: ${x.before} to ${x.after} of ${x.of}`) : ['- no change']),
+      ...(r.lost.length ? [`Last copy given away: ${r.lost.map(c => c.name).join(', ')}`] : []), 'Saved decks and evolution lines', ...(r.deckNotes.length ? r.deckNotes.map(n => `- ${n.text}`) : ['- no effect'])].join('\n');
+    const go = async () => {
+      rating = true; rateProblem = null; show();
+      try { const a = await rateTrade(facts); if (JSON.stringify(store.getTrade().give) === JSON.stringify(t.give) && JSON.stringify(store.getTrade().get) === JSON.stringify(t.get)) store.saveRating(a); else rateProblem = 'The trade changed while Claude was rating it. Rate it again.'; } catch (e) { rateProblem = e.message; }
+      rating = false; show('trade');
+    };
+    const a = t.rating, on = s.key && s.rate;
+    return h('section', { class: 'note' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', role: 'switch', checked: !!on, disabled: !s.key, onchange: e => { saveSettings({ ...settings(), rate: e.target.checked }); rateProblem = null; show(); } }), 'Trade feedback from Claude'),
+      !s.key ? h('p', { class: 'soft' }, 'Add your Claude key under More to use this.') : !on ? h('p', { class: 'soft' }, 'Turn this on to have Claude rate the trade.') : [
+        a && [h('h2', { class: `rate ${a.rating}` }, RATINGS[a.rating]), h('p', null, a.verdict),
+          a.good.length > 0 && [h('h3', null, 'Good points'), h('ul', null, a.good.map(x => h('li', null, x)))], a.bad.length > 0 && [h('h3', null, 'Concerns'), h('ul', null, a.bad.map(x => h('li', null, x)))],
+          a.facts !== facts && h('p', { class: 'bad' }, 'Prices or your cards have changed since this rating.'), h('p', { class: 'soft' }, `${day(a.at)}, cost about ${usd(a.cost)}. This is Claude’s opinion, based on the prices and facts shown above.`)],
+        rateProblem && h('p', { class: 'bad', role: 'alert' }, rateProblem),
+        rating ? h('p', { role: 'status' }, 'Claude is weighing the trade…') : r.unpriced.length ? h('p', null, 'Claude can rate this once every card has a price.')
+          : [!a && h('p', { class: 'soft' }, 'Sends the facts above to Claude. Charged to your Console account.'), h('button', { onclick: go }, a ? 'Rate again' : 'Rate this trade')]]);
   }
 
   // ---------- decks ----------

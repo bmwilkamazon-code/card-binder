@@ -48,9 +48,11 @@ export const addCopies = (card, variant, delta) => change(s => {
 export const getTrade = () => read().trade;
 export const clearTrade = () => change(s => { s.trade = { give: [], get: [] }; });
 export const setTradeLine = (side, card, variant, qty) => change(s => {
+  delete s.trade.rating;
   const l = s.trade[side], i = l.findIndex(x => x.card === card && x.variant === variant);
   if (qty > 0) { if (i < 0) l.push({ card, variant, qty }); else l[i].qty = qty; } else if (i >= 0) l.splice(i, 1);
 });
+export const saveRating = rating => change(s => { s.trade.rating = rating; });
 /** Move the cards in and out of the binder in one save. Returns a function that undoes it. */
 export function finishTrade() {
   const move = (s, t, sign) => { for (const [side, dir] of [['give', -sign], ['get', sign]]) for (const x of t[side]) {
