@@ -1,5 +1,5 @@
 import { prepare, search } from './catalog.js';
-import { variantLabel } from './variants.js';
+import { variantLabel, explain } from './variants.js';
 import { workbook } from './xlsx.js';
 import { readSheets, readCards, tally, findVariant } from './sheet.js';
 import { SOURCES } from './pricing.js';
@@ -11,7 +11,7 @@ import { research, settings, saveSettings } from './research.js';
 const $ = id => document.getElementById(id), app = $('app'), sheet = $('sheet');
 const DAY = 864e5;
 const BASES = { sales: '3 or more sales', thin: 'Only 1 or 2 sales' };
-let cat, items = new Map(), tab = 'add', query = '', filter = 'all', sort = 'recent', find = '', openSet = null, setQuery = '';
+let cat, items = new Map(), tab = 'add', query = '', filter = 'all', sort = 'recent', find = '', openSet = null, setQuery = '', editing = false;
 
 /** Build an element. Text is always inserted as text, never as markup. */
 function h(tag, props, ...kids) {
@@ -132,7 +132,7 @@ function openCard(card, preset) {
   function change(delta) {
     const v = variant;
     try { setQty(card, v, delta, val); } catch (e) { return fail(e); }
-    if (preset) { owned(v) ? draw() : sheet.close(); return show(); }
+    if (preset) { if (owned(v)) draw(); else { sheet.close(); toast(`Removed ${card.name}.`, 'Undo', () => { try { setQty(card, v, -delta); show(); } catch (e) { fail(e); } }); } return show(); }
     sheet.close(); query = ''; show(); app.querySelector('input')?.focus();
     toast(`Added ${card.name}. You have ${owned(v)}.`, 'Undo', () => { try { setQty(card, v, -delta); show(); } catch (e) { fail(e); } });
   }
@@ -172,8 +172,8 @@ function openCard(card, preset) {
       picture(card, variant, true),
       /^(holo|reverse)/.test(variant || '') && h('p', { class: 'soft', style: 'text-align:center' }, 'Foil effect is an illustration.'),
       !preset && h('strong', null, card.variants.length > 1 ? 'Which one do you have?' : 'Variant'),
-      preset ? h('p', null, h('strong', null, variantLabel(variant))) : h('div', { class: 'chips' }, card.variants.map(v =>
-        h('button', { 'aria-pressed': String(v === variant), onclick: () => choose(v) }, variantLabel(v) + (owned(v) ? ` (have ${owned(v)})` : '')))),
+      preset ? h('div', { class: 'row' }, h('strong', { class: 'grow' }, variantLabel(variant)), have > 0 && h('button', { onclick: () => editCard({ card: card.id, variant }) }, 'Edit')) : h('div', { class: 'chips explain' }, card.variants.map(v =>
+        h('button', { 'aria-pressed': String(v === variant), onclick: () => choose(v) }, h('b', null, variantLabel(v) + (owned(v) ? ` (have ${owned(v)})` : '')), h('span', null, explain(v, card.variants))))),
       values(),
       h('div', { class: 'foot row' }, preset
         ? [h('span', { class: 'grow' }, 'Copies you have'), step(have, () => change(-1), () => change(1))]
@@ -190,6 +190,48 @@ function setQty(card, variant, delta, val) {
   const qty = store.addCopies(card.id, variant, delta);
   const k = keyOf(card.id, variant);
   if (qty) items.set(k, { ...(items.get(k) || val || {}), card: card.id, variant, qty, updated: Date.now() }); else items.delete(k);
+}
+
+// ---------- edit a card already in the binder ----------
+/** Save a correction, redraw where the person was, and offer to undo it. */
+function applyEdit(text, from, qty, to, move) {
+  const y = scrollY, undo = store.editItem(from, qty, to, move), again = () => { readItems(); show(); scrollTo(0, y); refreshPrices(); };
+  if (sheet.open) sheet.close(); again();
+  toast(text, 'Undo', () => { try { undo(); again(); } catch (e) { fail(e); } });
+}
+const removeCard = i => { try { applyEdit(`Removed ${cat.byId.get(i.card).name}.`, i, 0); } catch (e) { fail(e); } };
+function editCard(from, d = {}) {
+  const now = items.get(keyOf(from.card, from.variant)), was = cat.byId.get(from.card); if (!now) return fail(new Error('That card is no longer in your binder.'));
+  let qty = d.qty ?? String(now.qty), card = d.card || was, variant = d.variant || from.variant, move = null, error = null;
+  const typed = () => /^\d{1,3}$/.test(qty.trim()) ? +qty : 0; // read again on every tap, as typing does not always redraw
+  function draw() {
+    const n = typed(), moved = card !== was || variant !== from.variant, m = Math.min(move ?? n, n), there = moved ? items.get(keyOf(card.id, variant))?.qty || 0 : 0;
+    const save = e => { e.preventDefault(); const n = typed(); try {
+      if (!n) throw new Error('Enter a number of copies from 1 to 999. To take the card out, use Remove.');
+      applyEdit(`Saved ${card.name}.`, from, n, { card: card.id, variant }, Math.min(move ?? n, n));
+    } catch (x) { error = x.message; draw(); } };
+    const set = x => { qty = String(Math.max(1, Math.min(999, x))); error = null; draw(); };
+    sheet.replaceChildren(h('form', { class: 'sheet edit', onsubmit: save },
+      h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Edit card'), h('button', { type: 'button', onclick: () => sheet.close() }, 'Cancel')),
+      picture(card, variant, true),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', null, card.name), h('div', { class: 'soft' }, `${card.set.name} · ${numberText(card)}`)),
+        h('button', { type: 'button', onclick: () => { sheet.close(); more.pick('Choose the right card', {}, (c, v) => editCard(from, { qty, card: c, variant: v })); } }, 'Wrong card?')),
+      h('label', { class: 'field' }, 'Version', h('select', { id: 'ver', onchange: e => { variant = e.target.value; error = null; draw(); } }, [...new Set([...card.variants, variant])].map(v => h('option', { value: v, selected: v === variant }, variantLabel(v))))),
+      h('p', { class: 'soft' }, explain(variant, card.variants)),
+      h('div', { class: 'field' }, h('label', { for: 'copies' }, 'Copies'), h('div', { class: 'step' }, h('button', { type: 'button', 'aria-label': 'One fewer', onclick: () => set(typed() - 1) }, '−'),
+        h('input', { id: 'copies', inputmode: 'numeric', autocomplete: 'off', value: qty, oninput: e => { qty = e.target.value; error = null; if (card !== was || variant !== from.variant) { const at = e.target.selectionStart; draw(); $('copies').focus(); $('copies').setSelectionRange(at, at); } } }), h('button', { type: 'button', 'aria-label': 'One more', onclick: () => set(typed() + 1) }, '+'))),
+      moved && n > 1 && h('label', { class: 'field' }, 'Change', h('select', { id: 'move', onchange: e => { move = +e.target.value; draw(); } }, Array.from({ length: n }, (_, i) => n - i).map(x => h('option', { value: x, selected: x === m }, x === n ? `All ${n} copies` : `${x} of ${n} copies`)))),
+      moved && h('p', { class: 'note' }, `Was: ${was.name}, ${was.set.name} ${numberText(was)}, ${variantLabel(from.variant)}.`, m < n && ` ${n - m} will stay as that.`, there > 0 && ` You already have ${there} of the new one, so you will have ${there + m}.`),
+      error && h('p', { class: 'bad', role: 'alert' }, error),
+      h('div', { class: 'foot row' }, h('button', { type: 'button', onclick: () => removeCard(from) }, 'Remove from binder'), h('button', { class: 'go grow' }, 'Save'))));
+  }
+  draw(); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0;
+}
+function editRow(i) {
+  const name = i.c.name, step = d => { try { applyEdit(d + i.qty ? `${name}: ${plural(i.qty + d, 'copy').replace('copys', 'copies')}.` : `Removed ${name}.`, i, i.qty + d); } catch (e) { fail(e); } };
+  return h('li', null, picture(i.c, i.variant), h('div', null, h('b', null, name), h('div', { class: 'soft' }, `${i.c.set.name} · ${numberText(i.c)}`), h('div', { class: 'soft' }, variantLabel(i.variant)),
+    h('div', { class: 'row tools' }, h('div', { class: 'step' }, h('button', { 'aria-label': `One fewer ${name}`, onclick: () => step(-1) }, '−'), h('output', null, i.qty), h('button', { 'aria-label': `One more ${name}`, onclick: () => step(1) }, '+')),
+      h('button', { 'aria-label': `Edit ${name}`, onclick: () => editCard(i) }, 'Edit'), h('button', { 'aria-label': `Remove ${name}`, onclick: () => removeCard(i) }, 'Remove'))));
 }
 
 // ---------- screens ----------
@@ -227,7 +269,7 @@ function binderScreen() {
     shown.sort({ recent: (a, b) => b.updated - a.updated, value: (a, b) => (b.raw_usd || 0) - (a.raw_usd || 0), psa: (a, b) => (b.psa_usd || 0) - (a.psa_usd || 0),
       name: (a, b) => a.c.name.localeCompare(b.c.name), set: (a, b) => a.c.set.i - b.c.set.i || a.c.set.cards.indexOf(a.c) - b.c.set.cards.indexOf(b.c) }[filter === 'top' ? 'psa' : sort]);
     if (filter === 'top') shown.splice(10);
-    out.replaceChildren(shown.length
+    out.replaceChildren(editing && shown.length ? h('ul', { class: 'lines chase' }, shown.map(editRow)) : shown.length
       ? h('ul', { class: 'list' }, shown.map(i => cardRow(i.c, i.variant, [h('b', null, usd(i.raw_usd)), i.psa_usd != null && h('span', { class: 'soft' }, `PSA 10 ${usd(i.psa_usd)}`, h('br')),
           h('span', { class: 'soft' }, filter === 'dupes' ? `${i.qty - 1} to trade` : `× ${i.qty}`)], () => openCard(i.c, i.variant))))
       : h('p', { class: 'empty' }, !all.length ? 'Your binder is empty. Add your first card.' : filter === 'dupes' && !f ? 'No duplicates yet. Extra copies of the same card and variant show up here.' : 'Nothing matches.'));
@@ -236,7 +278,8 @@ function binderScreen() {
   const pick = (value, set, opts, label) => h('select', { 'aria-label': label, onchange: e => { set(e.target.value); list(); } }, opts.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
   return [h('header', { class: 'top' },
     h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, usd(worth)), h('span', { class: 'soft' }, `${plural(total, 'card')}, ungraded value${missing ? `. ${missing} without a price` : ''}`), real > 0 && h('span', { class: 'soft' }, h('br'), `${usd(real)} if PSA 10, from real sales only`)),
-      h('button', { disabled: !all.length, onclick: async e => { const b = e.target; b.disabled = true; try { await exportExcel(); } catch (x) { fail(x); } b.disabled = false; } }, 'Excel')),
+      (all.length > 0 || editing) && h('button', { 'aria-pressed': String(editing), onclick: () => { editing = !editing; show(); } }, editing ? 'Done' : 'Edit'),
+      !editing && h('button', { disabled: !all.length, onclick: async e => { const b = e.target; b.disabled = true; try { await exportExcel(); } catch (x) { fail(x); } b.disabled = false; } }, 'Excel')),
     h('input', { id: 'find', type: 'search', value: find, placeholder: 'Find in my binder', 'aria-label': 'Find in my binder', oninput: e => { find = e.target.value; list(); } }),
     h('div', { class: 'row', style: 'margin-top:8px' },
       pick(filter, v => filter = v, [['all', 'All cards'], ['dupes', 'Duplicates to trade'], ['top', 'Top 10 by PSA 10']], 'Show'),
@@ -368,7 +411,7 @@ const TABS = { add: ['Add', addScreen], binder: ['Binder', binderScreen], sets: 
 function show() {
   app.replaceChildren(...TABS[tab][1]());
   $('tabs').hidden = false;
-  $('tabs').replaceChildren(...Object.entries(TABS).map(([k, [label]]) => h('button', { 'aria-current': k === tab ? 'page' : null, onclick: () => { if (k === tab) { openSet = null; more.home(); } tab = k; show(); scrollTo(0, 0); } }, label)));
+  $('tabs').replaceChildren(...Object.entries(TABS).map(([k, [label]]) => h('button', { 'aria-current': k === tab ? 'page' : null, onclick: () => { if (k === tab) { openSet = null; more.home(); } editing = false; tab = k; show(); scrollTo(0, 0); } }, label)));
 }
 
 // ---------- Excel: a summary, then one tab per set split into have and don't have ----------

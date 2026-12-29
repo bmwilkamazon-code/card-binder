@@ -45,6 +45,21 @@ export const addCopies = (card, variant, delta) => change(s => {
   return qty;
 });
 
+/** Correct a card in the binder: `qty` copies in all (0 removes it), `move` of them really being the `to` card or version.
+ *  Keeps its place in the list. Returns a function that undoes it. */
+export function editItem(from, qty, to = from, move = 0) {
+  const a = keyOf(from.card, from.variant), b = keyOf(to.card, to.variant), was = {};
+  if (!Number.isInteger(qty) || qty < 0 || qty > 999) throw new Error('Enter a number of copies from 1 to 999.');
+  if (a !== b && (!Number.isInteger(move) || move < 1 || move > qty)) throw new Error('Choose how many copies to change.');
+  change(s => {
+    const old = s.items[a]; if (!old) throw new Error('That card is no longer in your binder.');
+    was[a] = old; const stay = a === b ? qty : qty - move;
+    if (a !== b) { was[b] = s.items[b]; s.items[b] = { qty: (was[b]?.qty || 0) + move, updated: was[b]?.updated ?? old.updated }; }
+    if (stay) s.items[a] = { ...old, qty: stay }; else delete s.items[a];
+  });
+  return () => change(s => { for (const [k, i] of Object.entries(was)) if (i) s.items[k] = i; else delete s.items[k]; });
+}
+
 /** Put a list of cards in the binder in one save. Cards already there keep their count unless `replace`. Returns { added, changed, undo }. */
 export function loadCards(list, replace) {
   const before = new Map(); let added = 0, changed = 0;

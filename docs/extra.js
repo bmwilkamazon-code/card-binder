@@ -3,7 +3,7 @@ import { FORMATS, isLegal, copiesFor, checkDeck, compareTrade, swapIsSound, TYPE
 import { deckAdvice, rateTrade, RATINGS, settings, saveSettings } from './research.js';
 import { deckFacts, suggestTrainers, wantedPokemon } from './trainers.js';
 import { search } from './catalog.js';
-import { variantLabel } from './variants.js';
+import { variantLabel, explain } from './variants.js';
 import { raritySymbol, marksOf } from './rarity.js';
 import * as store from './store.js';
 
@@ -18,7 +18,7 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
     const own = [...getItems().values()].map(i => ({ ...i, c: cat.byId.get(i.card) })).filter(i => i.c);
     function choose(c) {
       if (!variants || c.variants.length === 1) return finish(c, c.variants[0]);
-      out.replaceChildren(h('h2', null, c.name), picture(c, null, true), h('strong', null, 'Which one?'), h('div', { class: 'chips' }, c.variants.map(v => h('button', { onclick: () => finish(c, v) }, variantLabel(v)))));
+      out.replaceChildren(h('h2', null, c.name), picture(c, null, true), h('strong', null, 'Which one?'), h('div', { class: 'chips explain' }, c.variants.map(v => h('button', { onclick: () => finish(c, v) }, h('b', null, variantLabel(v)), h('span', null, explain(v, c.variants))))));
       box.hidden = true;
     }
     function list(q) {
@@ -213,5 +213,5 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
         : !pool.length ? h('p', { class: 'soft' }, hunt ? 'No cards to compare yet.' : `You have no spare cards that are legal in ${FORMATS[deck.format]}, so there is nothing to swap in.`)
         : [!a && h('p', { class: 'soft' }, `Claude compares this deck with ${hunt ? `${plural(pool.length, 'card')} you do not own that suit it` : `${plural(pool.length, 'spare card')} you own`}, using the text printed on them. This sends the deck and those cards to Claude. It is charged to your Console account and costs more than a price look-up.`), h('button', { disabled: !!working, onclick: ask }, a ? 'Ask again' : hunt ? 'Find cards to chase' : 'Suggest swaps')]);
   }
-  return { tradeScreen, decksScreen, home: () => { open = null; } };
+  return { tradeScreen, decksScreen, pick, home: () => { open = null; } };
 }

@@ -271,3 +271,18 @@ test('our own Excel export loads back exactly, and undo restores the binder', as
   let mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } }; const s = await import('../docs/store.js');
   s.addCopies('swsh3-136', 'reverse', 1); assert.equal(s.loadCards(list, false).added, 0); const d = s.loadCards(list, true); assert.equal(d.changed, 1); assert.equal(s.listItems()[0].qty, 2); d.undo(); assert.equal(s.listItems()[0].qty, 1);
 });
+test('editing a binder card fixes copies, version or card, and undo puts it back', async () => {
+  let mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } };
+  const s = await import('../docs/store.js'), a = { card: 'swsh3-136', variant: 'normal' }, b = { ...a, variant: 'reverse' }, all = () => Object.fromEntries(s.listItems().map(i => [`${i.card} ${i.variant}`, i.qty]));
+  s.addCopies(a.card, a.variant, 3); s.addCopies(b.card, b.variant, 1); const start = mem['card-binder'];
+  let undo = s.editItem(a, 3, b, 1); assert.deepEqual(all(), { 'swsh3-136 normal': 2, 'swsh3-136 reverse': 2 }); undo(); assert.deepEqual(JSON.parse(mem['card-binder']).items, JSON.parse(start).items);
+  undo = s.editItem(a, 2, { card: 'base1-4', variant: 'holo|unlimited' }, 2); assert.deepEqual(all(), { 'swsh3-136 reverse': 1, 'base1-4 holo|unlimited': 2 }); undo(); assert.equal(all()['swsh3-136 normal'], 3);
+  undo = s.editItem(a, 0); assert.equal(all()['swsh3-136 normal'], undefined); undo(); s.editItem(a, 7); assert.equal(all()['swsh3-136 normal'], 7);
+  const kept = mem['card-binder']; for (const f of [() => s.editItem(a, 1000), () => s.editItem(a, 1.5), () => s.editItem(a, 2, b, 3), () => s.editItem({ card: 'x', variant: 'normal' }, 1)]) assert.throws(f); assert.equal(mem['card-binder'], kept);
+});
+test('every variant is explained, and no two on one card read the same', async () => {
+  const { explain, variantLabel } = await import('../docs/variants.js'), same = [];
+  for (const c of cat.cards) { const t = c.variants.map(v => explain(v, c.variants)); assert.ok(t.every(x => x.length > 10 && !/undefined|null/.test(x))); if (new Set(t).size < t.length) same.push(`${c.id}: ${c.variants.map(variantLabel).join(' / ')}`); }
+  assert.deepEqual(same.slice(0, 5), []);
+  const z = cat.byId.get('base1-4').variants, get = r => explain(z.find(v => r.test(v)), z); assert.match(get(/1st-edition/), /Edition 1.*/); assert.match(get(/unlimited/), /shadow.*no “Edition 1”/); assert.match(get(/2000/), /1999-2000/);
+});

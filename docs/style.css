@@ -70,3 +70,6 @@ a{color:var(--act)}
 .note ul.lines{padding:0}.note .chips button[aria-pressed=true]{background:var(--act)}.note .chips button{background:none}.field{display:grid;grid-template-columns:120px 1fr;align-items:center;gap:10px;margin:8px 0}.energy li{grid-template-columns:minmax(0,1fr) auto}.note select{width:100%;margin:4px 0}
 .acts{display:grid;gap:6px}.own{color:var(--act);font-weight:600}.chase li{grid-template-columns:52px minmax(0,1fr);align-items:start}.chase .row{margin-top:6px}summary{cursor:pointer;color:var(--act);padding:4px 0}
 .lines .plain{grid-template-columns:minmax(0,1fr) auto}.lines select{width:100%;margin-top:6px}details.note summary{font-weight:700;min-height:36px}.lines li>*{overflow-wrap:anywhere}
+.edit input{width:72px;text-align:center}.edit .field select{width:100%}
+.tools{flex-wrap:wrap;gap:6px}.tools>button{white-space:nowrap;padding:0 11px;min-height:44px}
+.explain button{width:100%}.explain b,.explain span{display:block}.explain span{font-size:14px;line-height:1.35;margin-top:2px}
