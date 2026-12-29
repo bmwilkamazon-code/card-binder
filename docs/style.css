@@ -69,3 +69,4 @@ a{color:var(--act)}
 .rarity{display:inline-flex;vertical-align:-4px;background:#e4e4ec;border-radius:6px;padding:2px 4px;margin-right:5px}
 .note ul.lines{padding:0}.note .chips button[aria-pressed=true]{background:var(--act)}.note .chips button{background:none}.field{display:grid;grid-template-columns:120px 1fr;align-items:center;gap:10px;margin:8px 0}.energy li{grid-template-columns:minmax(0,1fr) auto}.note select{width:100%;margin:4px 0}
 .acts{display:grid;gap:6px}.own{color:var(--act);font-weight:600}.chase li{grid-template-columns:52px minmax(0,1fr);align-items:start}.chase .row{margin-top:6px}summary{cursor:pointer;color:var(--act);padding:4px 0}
+.lines .plain{grid-template-columns:minmax(0,1fr) auto}.lines select{width:100%;margin-top:6px}details.note summary{font-weight:700;min-height:36px}.lines li>*{overflow-wrap:anywhere}

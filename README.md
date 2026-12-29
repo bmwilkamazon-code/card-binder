@@ -37,6 +37,7 @@ Either side can be any card, owned or not. Turn on "Trade feedback from Claude" 
 
 Checks 60 cards, the four-copy limit, Basic Pokémon, ACE SPEC and Radiant limits, evolution lines and Standard or Expanded legality (from TCGdex, as of the last catalogue update).
 **Trainers:** Items, Supporters, Stadiums and Tools are matched to the deck from their printed text (`docs/trainers.js`), owned or not. Cards that depend on something the deck lacks, or that the card database cannot confirm (such as Tera or Ancient), are left out.
+**Loading a spreadsheet:** `docs/sheet.js` reads .xlsx and CSV files on the device. It finds the name, number, set, version, quantity and owned columns itself, leaves out cards marked as not owned, and shows everything for checking before it is added. Rows that do not clearly match one card are never guessed.
 **Chase list:** wanted cards with their price and the deck they are for. Add missing cards, suggested Trainers, or Claude's picks from cards not owned.
 
 Claude can suggest swaps from cards already owned. The app drops any suggestion whose quoted card text is not really on the card, or that would break a deck rule. The advice itself is still an opinion.

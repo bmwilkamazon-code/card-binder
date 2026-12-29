@@ -236,3 +236,38 @@ test('chase advice may add a card only when there is room', async () => {
   const basic = card('Dreepy', c => c.standard).id, fire = card('Fire Energy').id, hilda = card('Hilda').id;
   assert.equal(swapIsSound(cat, { format: 'standard', cards: { [basic]: 4, [fire]: 56 } }, null, hilda), false); assert.equal(swapIsSound(cat, { format: 'standard', cards: { [basic]: 4, [fire]: 50 } }, null, hilda), true);
 });
+test('a spreadsheet adds only the cards it says someone has', async () => {
+  const { readCards, readCsv, tally, findVariant } = await import('../docs/sheet.js'), read = (csv, name = 'cards.csv') => readCards(cat, [{ name, rows: readCsv(csv) }]), ids = l => l.map(x => x.card.id);
+  let r = read('Card Name,Card Number,Set,Finish,Qty,Have?\nCharizard,4/102,Base Set,"Holo, unlimited",2,Yes\nBlastoise,2/102,Base Set,,1,No\nFurret,136/189,Darkness Ablaze,Reverse Holo,,x\nPikachu,58/102,Base Set,,,maybe\nTotal,,,,3,\n');
+  assert.deepEqual(ids([...r.ready, ...r.version]).sort(), ['base1-4', 'swsh3-136']); assert.equal(r.notOwned, 1); assert.deepEqual(ids(r.unclear), ['base1-58']); assert.equal(r.unclear[0].on, false);
+  assert.equal([...r.ready, ...r.version].find(x => x.card.id === 'base1-4').qty, 2); assert.equal(r.ready.find(x => x.card.id === 'swsh3-136').variant, 'reverse');
+  r = read('Name;Number;Quantity\nFurret;136/189;0\nFurret;136/189;\nFurret;136/189;3'); assert.equal(r.notOwned, 1); assert.equal(r.unclear.length, 1); assert.equal([...r.ready, ...r.version][0].qty, 3);
+  r = read('Name,Number,Need\nFurret,136/189,x\nCharizard,4/102,'); assert.equal(r.notOwned, 1); assert.equal(r.ready.length + r.version.length, 0); assert.equal(r.unclear.length, 1);
+  r = read("Cards I have\nCard,Number\nFurret,136/189\n\nCards I don't have\nCard,Number\nCharizard,4/102"); assert.deepEqual(ids([...r.ready, ...r.version]), ['swsh3-136']); assert.equal(r.notOwned, 1);
+  r = read('Furret 136/189 reverse holo\nx2,Charizard,4/102\nshopping list,milk'); assert.deepEqual(ids([...r.ready, ...r.version]).sort(), ['base1-4', 'swsh3-136']); assert.equal(r.ready[0].variant, 'reverse');
+  assert.equal(read('Name,Number\nFurret,136/189', 'Wish list.csv').notOwned, 1);
+});
+test('a spreadsheet row that does not fit is never guessed', async () => {
+  const { findCard, findVariant, readCards, readCsv, tally } = await import('../docs/sheet.js');
+  assert.ok(!findCard(cat, 'Blastoise', '4/102', '').card); assert.ok(findCard(cat, 'Blastoise', '4/102', '').options.length); assert.ok(!findCard(cat, 'Pikachu', '', '').card);
+  assert.ok(!findCard(cat, 'Blastoise', '4/102', 'Base Set').card); assert.ok(!findCard(cat, 'Charizard', '4/102', 'Jungle').card); assert.equal(findCard(cat, 'Charizard', '4/102', 'Base').card.id, 'base1-4');
+  assert.deepEqual(findCard(cat, 'Milk', '900/901', '').options, []); assert.equal(findCard(cat, 'Charizard', '4', 'Base Set').card.id, 'base1-4'); assert.equal(findCard(cat, 'Charizard - 004/102', '', '').card.id, 'base1-4');
+  const furret = cat.byId.get('swsh3-136'), zard = cat.byId.get('base1-4');
+  assert.equal(findVariant(furret, '').sure, false); assert.equal(findVariant(furret, 'Reverse Holofoil').variant, 'reverse'); assert.equal(findVariant(furret, 'Master Ball').sure, false); assert.match(findVariant(zard, '1st edition').variant, /1st-edition/);
+  const cel = cat.cards.find(c => c.set.name === 'Celebrations' && c.set.official === 25 && /^0*10$/.test(c.number)), m = readCards(cat, [{ name: 'a', rows: readCsv(`Name,Number\n${cel.name},25-Oct`) }]); // Excel's version of 10/25
+  assert.equal([...m.ready, ...m.version][0].card, cel);
+  const line = (sheet, qty) => ({ sheet, qty, card: furret, variant: 'normal' }); assert.equal(tally([line(0, 1), line(0, 1), line(1, 1)])[0].qty, 2);
+});
+test('every card in the database is found again from its own name, number and set', async () => {
+  const { findCard } = await import('../docs/sheet.js'); let wrong = 0, unsure = 0;
+  for (const c of cat.cards) { const f = findCard(cat, c.name, /^\d+$/.test(c.number) ? `${c.number}/${c.set.official}` : c.number, c.set.name); if (!f.card) unsure++; else if (f.card !== c) wrong++; }
+  assert.equal(wrong, 0); assert.ok(unsure < cat.cards.length * .01, `${unsure} unsure`);
+});
+test('our own Excel export loads back exactly, and undo restores the binder', async () => {
+  const { readSheets, readCards, tally } = await import('../docs/sheet.js'), { workbook } = await import('../docs/xlsx.js'), { variantLabel } = await import('../docs/variants.js');
+  const blob = workbook([{ name: 'All cards', widths: [9], rows: [['Set', 'Card', 'Number', 'Variant', 'Copies'].map(b => ({ b })), ['Darkness Ablaze', 'Furret', '136/189', variantLabel('reverse'), 2]] }, { name: 'Chase list', widths: [9], rows: [['Card', 'Number'].map(b => ({ b })), ['Charizard', '4/102']] }]);
+  const r = readCards(cat, await readSheets(new File([blob], 'x.xlsx'))), list = tally(r.ready); assert.deepEqual(list, [{ card: 'swsh3-136', variant: 'reverse', qty: 2 }]); assert.equal(r.notOwned, 1);
+  await assert.rejects(readSheets(new File([Uint8Array.of(0xd0, 0xcf, 1, 1)], 'old.xls')), /older/);
+  let mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } }; const s = await import('../docs/store.js');
+  s.addCopies('swsh3-136', 'reverse', 1); assert.equal(s.loadCards(list, false).added, 0); const d = s.loadCards(list, true); assert.equal(d.changed, 1); assert.equal(s.listItems()[0].qty, 2); d.undo(); assert.equal(s.listItems()[0].qty, 1);
+});

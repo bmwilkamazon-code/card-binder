@@ -45,6 +45,16 @@ export const addCopies = (card, variant, delta) => change(s => {
   return qty;
 });
 
+/** Put a list of cards in the binder in one save. Cards already there keep their count unless `replace`. Returns { added, changed, undo }. */
+export function loadCards(list, replace) {
+  const before = new Map(); let added = 0, changed = 0;
+  change(s => { for (const x of list) {
+    const k = keyOf(x.card, x.variant), old = s.items[k]; if (old && (!replace || old.qty === x.qty)) continue;
+    before.set(k, old); if (old) changed++; else added++; s.items[k] = { qty: x.qty, updated: Date.now() };
+  } });
+  return { added, changed, undo: () => change(s => { for (const [k, old] of before) if (old) s.items[k] = old; else delete s.items[k]; }) };
+}
+
 // ---------- trade on the table ----------
 export const getTrade = () => read().trade;
 export const clearTrade = () => change(s => { s.trade = { give: [], get: [] }; });

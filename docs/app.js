@@ -1,6 +1,7 @@
 import { prepare, search } from './catalog.js';
 import { variantLabel } from './variants.js';
 import { workbook } from './xlsx.js';
+import { readSheets, readCards, tally, findVariant } from './sheet.js';
 import { SOURCES } from './pricing.js';
 import * as store from './store.js';
 import { raritySymbol } from './rarity.js';
@@ -293,20 +294,57 @@ function claudeSettings() {
 }
 
 function moreScreen() {
+  if (loaded) return reviewScreen();
   const last = store.lastBackup();
   return [h('header', { class: 'top' }, h('h1', null, 'More')), h('div', { class: 'body' }, installCard() || '',
     ...claudeSettings(),
     h('h3', null, 'Back up'), h('p', { class: 'soft' }, `Your cards are saved only on this phone, in this app. Keep a backup file in case the phone is lost or its browser data is cleared. ${last ? `Last backup ${day(last)}.` : 'No backup yet.'}`),
     h('button', { class: 'go', disabled: !items.size, onclick: async () => { try { if (await giveFile(new Blob([JSON.stringify(store.makeBackup())], { type: 'application/json' }), 'json')) { store.markBackup(); show(); } } catch (e) { fail(e); } } }, 'Save a backup'),
-    h('h3', null, 'Load a file'), h('p', { class: 'soft' }, 'Load a backup or card list. Cards already in this binder are left as they are.'),
-    h('input', { id: 'file', type: 'file', accept: '.json,application/json', 'aria-label': 'Backup or card list file', onchange: e => importFile(e.target.files[0]) }),
+    h('h3', null, 'Load a file'), h('p', { class: 'soft' }, 'Load an Excel (.xlsx) or CSV list of your cards, or a Card Binder backup. With a spreadsheet you check the cards before anything is added. The file is read on this device and is not sent anywhere.'),
+    h('input', { id: 'file', type: 'file', accept: '.xlsx,.xlsm,.csv,.tsv,.txt,.json,application/json,text/csv,text/plain,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'aria-label': 'Spreadsheet, backup or card list file', onchange: e => importFile(e.target.files[0]) }),
     h('h3', null, 'About'), h('p', { class: 'soft' }, `${cat.cards.length.toLocaleString()} cards in ${cat.sets.length} sets, updated ${cat.built}. Card data and pictures from TCGdex. Not affiliated with Nintendo or The Pokémon Company.`))];
+}
+
+// ---------- check a spreadsheet before it goes in the binder ----------
+let loaded = null;
+function reviewScreen() {
+  const L = loaded, close = () => { loaded = null; show(); scrollTo(0, 0); }, picked = L.choose.filter(l => l.card), list = tally([...L.ready, ...L.version, ...picked, ...L.unclear.filter(l => l.on)]);
+  const left = [...L.missing, ...L.choose.filter(l => !l.card)], copies = list.reduce((s, x) => s + x.qty, 0), have = list.filter(x => items.has(keyOf(x.card, x.variant))), fresh = list.length - have.length, differ = have.filter(x => items.get(keyOf(x.card, x.variant)).qty !== x.qty);
+  const about = l => h('div', { class: 'soft' }, `${l.card.set.name} · ${numberText(l.card)}${l.qty > 1 ? ` · ${l.qty} copies` : ''}`), from = l => h('div', { class: 'soft' }, `${l.where}: ${l.text}`);
+  const versions = l => l.card.variants.length > 1 ? h('select', { 'aria-label': `Version of ${l.card.name}`, onchange: e => { l.variant = e.target.value; keep(); } }, l.card.variants.map(v => h('option', { value: v, selected: v === l.variant }, variantLabel(v)))) : h('div', null, variantLabel(l.variant));
+  const keep = () => { const y = scrollY; show(); scrollTo(0, y); };
+  const group = (title, note, l, row, shut) => l.length > 0 && h('details', { class: 'note', open: !(L[`shut${title}`] ?? shut), ontoggle: e => { L[`shut${title}`] = !e.target.open; } }, h('summary', null, `${title} (${l.length.toLocaleString()})`), note && h('p', { class: 'soft' }, note), h('ul', { class: 'lines chase' }, l.map(row)));
+  const finder = l => h('li', { class: 'plain' }, h('div', null, l.text, h('div', { class: 'soft' }, l.where)), h('button', { onclick: () => { query = l.find.replace(/\s+/g, ' '); tab = 'add'; show(); scrollTo(0, 0); } }, 'Find it'));
+  if (L.done) return [h('header', { class: 'top' }, h('h1', null, 'Still to add')), h('div', { class: 'body' }, h('p', null, 'These rows were not added. Find each one by hand, or skip them. This list stays under More until you finish or close the app.'), h('ul', { class: 'lines' }, left.map(finder)), h('button', { class: 'go wide', onclick: close }, 'Finish'))];
+  return [h('header', { class: 'top' }, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, 'Check your cards'), h('span', { class: 'soft' }, L.name)), h('button', { onclick: close }, 'Cancel'))),
+    h('div', { class: 'body' }, h('p', null, `${plural(copies, 'card')} ready to add, ${list.length.toLocaleString()} different. Nothing is in your binder yet.`),
+      L.notOwned > 0 && h('p', { class: 'soft' }, `${plural(L.notOwned, 'row')} left out because the sheet says you do not have them.`),
+      L.skipped.length > 0 && h('p', { class: 'soft' }, `Sheets not read: ${L.skipped.join(', ')}.`),
+      group('Pick the card', 'The sheet fits more than one card, or does not quite fit any. Rows you leave alone are not added.', L.choose, l => h('li', null, l.card ? picture(l.card, l.variant) : h('span'), h('div', null, from(l),
+        h('select', { 'aria-label': `Card for ${l.text}`, onchange: e => { const c = cat.byId.get(e.target.value); if (c) Object.assign(l, { card: c }, findVariant(c, l.hint)); else delete l.card; keep(); } }, h('option', { value: '' }, 'Do not add'), l.options.map(c => h('option', { value: c.id, selected: c === l.card }, `${c.name}, ${c.set.name} ${numberText(c)}`))), l.card && versions(l)))),
+      group('Check the version', 'The sheet does not say which version you have, or it does not match a known one. The plainest version is filled in, so change any that are wrong.', L.version, l => h('li', null, picture(l.card, l.variant), h('div', null, h('b', null, l.card.name), about(l), l.told && h('div', { class: 'soft' }, `Sheet says: ${l.told}`), versions(l)))),
+      group('Do you have these?', 'The sheet does not clearly say. Tick the ones you have.', L.unclear, l => h('li', null, picture(l.card, l.variant), h('div', null, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: l.on, onchange: e => { l.on = e.target.checked; keep(); } }), h('b', null, l.card.name)), about(l), l.on && versions(l)))),
+      group('Not found', 'You can add these by hand afterward.', L.missing, l => h('li', { class: 'plain' }, from(l))),
+      group('Ready', null, L.ready, l => h('li', null, picture(l.card, l.variant), h('div', null, h('b', null, l.card.name), about(l), h('div', null, variantLabel(l.variant)))), L.ready.length > 20),
+      differ.length > 0 && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: L.replace, onchange: e => { L.replace = e.target.checked; keep(); } }), `Change the count of ${plural(differ.length, 'card')} already in your binder to match the sheet`),
+      have.length > 0 && !(L.replace && differ.length) && h('p', { class: 'soft' }, `${plural(have.length, 'card')} already in your binder will stay as ${have.length === 1 ? 'it is' : 'they are'}.`),
+      h('button', { class: 'go wide', disabled: !fresh && !(L.replace && differ.length), onclick: () => { try {
+        const r = store.loadCards(list, L.replace); navigator.storage?.persist?.(); readItems();
+        if (left.length) L.done = true; else { loaded = null; tab = 'binder'; }
+        show(); scrollTo(0, 0); refreshPrices();
+        toast(`Added ${plural(r.added, 'different card')}${r.changed ? ` and changed ${r.changed}` : ''}.`, 'Undo', () => { try { r.undo(); loaded = L; L.done = false; tab = 'more'; readItems(); show(); } catch (e) { fail(e); } });
+      } catch (e) { fail(e); } } }, !fresh && !(L.replace && differ.length) ? 'Nothing new to add' : fresh ? `Add ${plural(fresh, 'different card')} to my binder` : 'Update my binder'))];
 }
 
 const readItems = () => { items = new Map(store.listItems().map(i => [keyOf(i.card, i.variant), i])); };
 async function importFile(file) {
   if (!file) return;
   try {
+    if (!/\.json$/i.test(file.name) && !/json/.test(file.type)) {
+      const found = readCards(cat, await readSheets(file)), n = ['ready', 'version', 'choose', 'unclear', 'missing'].reduce((s, k) => s + found[k].length, 0);
+      if (!n) throw new Error(found.notOwned ? 'Every card in that file is marked as one you do not have.' : 'No cards were found in that file. It needs a card name and number on each row.');
+      loaded = { ...found, name: file.name, replace: false }; tab = 'more'; show(); scrollTo(0, 0); return;
+    }
     const { items: added } = store.importData(await file.text().then(JSON.parse).catch(() => null));
     navigator.storage?.persist?.();
     readItems(); tab = 'binder'; show(); toast(`Added ${plural(added, 'different card')} to your binder.`); refreshPrices();
