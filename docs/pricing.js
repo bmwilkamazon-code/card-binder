@@ -47,10 +47,28 @@ export function doubts({ kind, usd }, now) {
   return out;
 }
 
-/** How solid a PSA 10 price is: many guide prices are formulas with no sale behind them. */
-export const BASES = ['sales', 'thin', 'estimate', 'unchecked'];
-/** The only ones that count as a value: at least one real sale. */
-export const SOLD = ['sales', 'thin'];
+/** How solid a PSA 10 price is. 'guide' is PriceCharting's own price on a page that shows PSA 10 sales. 'estimate' has no sales behind it. */
+export const BASES = ['sales', 'thin', 'guide', 'estimate', 'unchecked'];
+/** The ones that count towards totals: there are sales behind them. The others are shown, but labelled and kept apart. */
+export const SOLD = ['sales', 'thin', 'guide'];
+
+const words = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9]+/).filter(Boolean).map(w => w.replace(/^0+(?=\d)/, ''));
+/** Where PriceCharting most likely keeps this card, or null for special patterns, whose addresses vary. */
+export function likelyPage(card, label) {
+  const l = words(label).join(' '); if (!/^(regular|holo|holo unlimited|reverse holo)$/.test(l)) return null;
+  return `https://www.pricecharting.com/game/pokemon-${words(card.set.name).join('-')}/${[...words(card.name), ...(l === 'reverse holo' ? ['reverse', 'holo'] : []), ...words(card.number)].join('-')}`;
+}
+/** Is this PriceCharting page about exactly this card, set and version? */
+export function pageFits(url, card, label) {
+  let set, page; try { const u = new URL(url); if (!/(^|\.)pricecharting\.com$/.test(u.hostname)) return false; [, set, page] = decodeURIComponent(u.pathname).match(/^\/game\/([^/]+)\/([^/]+)\/?$/); } catch { return false; }
+  const s = words(set), p = words(page), number = words(card.number), name = words(card.name), l = words(label);
+  if (s.some(w => ['japanese', 'chinese', 'korean'].includes(w)) || !words(card.set.name).some(w => s.includes(w) || (/^promos?$/.test(w) && s.includes('promo')))) return false;
+  if (!number.every(w => p.includes(w)) || !name.every(w => p.includes(w))) return false;
+  const left = p.filter(w => !name.includes(w) && !number.includes(w)), plain = ['holo', 'holofoil', 'regular', 'unlimited', 'pattern', 'stamp'];
+  if (!left.every(w => l.includes(w) || plain.includes(w))) return false;
+  const need = l.filter(w => !plain.includes(w)), special = need.filter(w => w !== 'reverse');
+  return special.length ? special.some(w => left.includes(w)) : !need.length || left.includes('reverse');
+}
 
 /** A value worked out from real sales: the middle price of the ten newest from the past year. Null without any. */
 export function fromSales(sales, now = Date.now()) {

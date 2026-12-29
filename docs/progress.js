@@ -8,6 +8,7 @@ export function stepOf(event, seen) {
   if (event?.type !== 'content_block_start') return null;
   const b = event.content_block || {};
   if (b.type === 'server_tool_use' && b.name === 'web_search') return `Searching the web (search ${++seen.searches})`;
+  if (b.type === 'server_tool_use' && b.name === 'web_fetch') return 'Opening the price page';
   if (b.type === 'server_tool_use' || /_tool_result$/.test(b.type)) return 'Reading what it found';
   return { thinking: 'Thinking it through', redacted_thinking: 'Thinking it through', text: 'Writing up the answer' }[b.type] || null;
 }

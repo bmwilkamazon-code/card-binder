@@ -71,7 +71,7 @@ test('guide estimates are never shown as a value', async () => {
   const store = await import('../docs/store.js'), p = { card: 'base1-4', variant: 'holo', kind: 'psa10', source: 'PriceCharting' };
   store.importData({ format: 'card-binder-1', items: [{ card: 'base1-4', variant: 'holo', qty: 1 }], prices: [{ ...p, usd: 500, basis: 'sales', checked: 1000 }, { ...p, usd: 9000, basis: 'estimate', checked: 2000 }] });
   assert.equal(store.listItems()[0].psa_usd, 500);
-  assert.throws(() => store.savePrice({ ...p, usd: 700, basis: 'estimate' }));
+  assert.throws(() => store.savePrice({ ...p, usd: 700, basis: 'unchecked' }));
 });
 test('labels read like a collector would say them', () => {
   assert.equal(variantLabel('reverse||pokeball'), 'Reverse holo, Poké Ball pattern');
@@ -297,4 +297,18 @@ test('only a busy or cut-off reply is tried again', async () => {
   for (const e of [{ status: 529 }, { status: 500 }, { message: '{"type":"error","error":{"type":"overloaded_error"}}' }]) assert.equal(trouble(e), 'busy');
   for (const e of [{ status: 401 }, { status: 400, message: 'credit balance is too low' }, { status: 429 }]) assert.equal(trouble(e), 'refused');
   assert.equal(trouble({ message: 'network error' }), 'cut');
+});
+test('PriceCharting prices are taken only from the right page', async () => {
+  const { pageFits, likelyPage } = await import('../docs/pricing.js'), { readAnswer } = await import('../docs/research.js');
+  const P = 'https://www.pricecharting.com/game/', vic = { name: 'Victini', number: '172', set: { name: 'White Flare' } }, ded = { name: 'Dedenne ex', number: '093', set: { name: 'Paldea Evolved' } };
+  assert.equal(likelyPage(vic, 'Holo'), P + 'pokemon-white-flare/victini-172'); assert.equal(likelyPage(ded, 'Holo'), P + 'pokemon-paldea-evolved/dedenne-ex-93'); assert.equal(likelyPage(vic, 'Reverse holo, Master Ball pattern'), null);
+  assert.ok(pageFits(P + 'pokemon-white-flare/victini-172', vic, 'Holo')); assert.ok(pageFits(P + 'pokemon-paldea-evolved/dedenne-ex-holo-93', ded, 'Holo'));
+  for (const u of ['pokemon-paldea-evolved/dedenne-ex-prize-pack-93', 'pokemon-perfect-order/dedenne-93', 'pokemon-japanese-paldea-evolved/dedenne-ex-93', 'pokemon-paldea-evolved/dedenne-ex-94']) assert.ok(!pageFits(P + u, ded, 'Holo'), u);
+  const v = { name: 'Victini', number: '012', set: { name: 'Black Bolt' } }, b = P + 'pokemon-black-bolt/victini-';
+  assert.ok(pageFits(b + 'reverse-holo-12', v, 'Reverse holo')); assert.ok(!pageFits(b + '12', v, 'Reverse holo')); assert.ok(!pageFits(b + 'reverse-holo-12', v, 'Holo'));
+  assert.ok(pageFits(b + 'master-ball-12', v, 'Reverse holo, Master Ball pattern')); assert.ok(!pageFits(b + 'reverse-holo-12', v, 'Reverse holo, Master Ball pattern'));
+  const url = P + 'pokemon-white-flare/victini-172', run = (usd, data, shows_sales = true) => readAnswer([{ type: 'web_fetch_tool_result', content: { type: 'web_fetch_result', url, content: { type: 'document', source: { type: 'text', data } } } },
+    { type: 'text', text: JSON.stringify({ pricecharting_psa10: [{ usd, url, shows_sales }], psa10_sales: [], ungraded_sales: [], summary: '' }) }], Date.now(), vic, 'Holo').guide;
+  assert.deepEqual(run(1135.25, 'PSA 10 $1,135.25'), { usd: 1135.25, url, source: 'PriceCharting', basis: 'guide', fits: true });
+  assert.equal(run(1135.25, 'PSA 10 $1,135.25', false).basis, 'estimate'); assert.equal(run(999, 'PSA 10 $1,135.25'), null);
 });

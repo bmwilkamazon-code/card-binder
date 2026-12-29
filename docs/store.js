@@ -16,10 +16,10 @@ function change(fn) {
 }
 
 function view(s, key) {
-  // Guide estimates from an older list stay in the history but are never shown as a value.
-  const r = s.prices[key]?.raw?.at(-1) || {}, p = s.prices[key]?.psa10?.findLast(e => SOLD.includes(e.basis)) || {};
+  // A price with sales behind it comes first. Without one, an estimate is passed on separately so it is never counted as a value.
+  const r = s.prices[key]?.raw?.at(-1) || {}, p = s.prices[key]?.psa10?.findLast(e => SOLD.includes(e.basis)) || {}, g = p.usd == null && s.prices[key]?.psa10?.at(-1) || {};
   return { raw_usd: r.usd ?? null, raw_source: r.source ?? null, raw_at: r.at ?? null,
-    psa_usd: p.usd ?? null, psa_source: p.source ?? null, psa_at: p.at ?? null, psa_basis: p.basis ?? null, looked: s.looked[key] ?? null };
+    psa_usd: p.usd ?? null, psa_source: p.source ?? null, psa_at: p.at ?? null, psa_basis: p.basis ?? null, est_usd: g.usd ?? null, est_source: g.source ?? null, est_at: g.at ?? null, est_basis: g.basis ?? null, looked: s.looked[key] ?? null };
 }
 function record(s, key, kind, entry) {
   const list = (s.prices[key] ||= {})[kind] ||= [];
@@ -148,7 +148,7 @@ export function savePrice({ card, variant, kind, usd, source, basis, confirmed }
   usd = Math.round(usd * 100) / 100;
   if (!SOURCES.includes(source)) throw new Error('Choose where the price came from.');
   if (!(usd > 0 && usd < 1e7)) throw new Error('Enter a price in dollars.');
-  if (kind === 'psa10' && !SOLD.includes(basis)) throw new Error('Say how many sales the price is based on.');
+  if (kind === 'psa10' && (!BASES.includes(basis) || basis === 'unchecked')) throw new Error('Say what the price is based on.');
   const k = keyOf(card, variant), warnings = confirmed ? [] : doubts({ kind, usd }, view(read(), k));
   if (warnings.length) return { warnings };
   return change(s => { record(s, k, kind, { usd, source, at: Date.now(), ...(kind === 'psa10' && { basis }) }); return view(s, k); });
