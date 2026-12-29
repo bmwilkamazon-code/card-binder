@@ -292,3 +292,9 @@ test('the research clock shows real steps and owns up to silence', async () => {
   assert.match(start({ type: 'server_tool_use', name: 'web_search' }), /search 1/); assert.match(start({ type: 'web_search_tool_result' }), /Reading/); assert.match(start({ type: 'server_tool_use', name: 'web_search' }), /search 2/); assert.equal(stepOf({ type: 'content_block_delta' }, seen), null);
   const j = { step: 'Thinking it through', heard: 0 }; assert.equal(statusText(j, 30000), j.step); assert.match(statusText(j, 70000), /No news from Claude for 1:10/);
 });
+test('only a busy or cut-off reply is tried again', async () => {
+  const { trouble } = await import('../docs/research.js');
+  for (const e of [{ status: 529 }, { status: 500 }, { message: '{"type":"error","error":{"type":"overloaded_error"}}' }]) assert.equal(trouble(e), 'busy');
+  for (const e of [{ status: 401 }, { status: 400, message: 'credit balance is too low' }, { status: 429 }]) assert.equal(trouble(e), 'refused');
+  assert.equal(trouble({ message: 'network error' }), 'cut');
+});

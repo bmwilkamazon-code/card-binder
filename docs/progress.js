@@ -4,6 +4,7 @@ let timer = null, last = null;
 export const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 /** The step in plain words, or null when this part of the reply says nothing new. */
 export function stepOf(event, seen) {
+  if (event?.type === 'note') return event.text;
   if (event?.type !== 'content_block_start') return null;
   const b = event.content_block || {};
   if (b.type === 'server_tool_use' && b.name === 'web_search') return `Searching the web (search ${++seen.searches})`;

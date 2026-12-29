@@ -39,11 +39,19 @@ export function readAnswer(content, now = Date.now()) {
   return { psa: value(a.psa10_sales), raw: value(a.ungraded_sales), dropped, summary: String(a.summary || '').slice(0, 800) };
 }
 
+/** What went wrong: 'busy' and 'cut' (the reply stopped partway) are worth another try, anything else is not. */
+export const trouble = e => e?.status === 529 || e?.status >= 500 || /overloaded|api_error|internal server/i.test(String(e?.message)) ? 'busy' : e?.status ? 'refused' : 'cut';
+const pause = ms => new Promise(r => setTimeout(r, ms));
+/** Phones cut an app's connections while another app is in front, so wait until this one is back. */
+const inFront = () => document.visibilityState === 'visible' ? null : new Promise(r => document.addEventListener('visibilitychange', function back() { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', back); r(); } }));
+const TRIES = 3;
+
 /** Ask Claude and wait for the whole answer. Returns everything it sent and what it cost. */
 async function ask(system, question, schema, searches, on) {
   const { Anthropic } = await import('./anthropic.js');
   const client = new Anthropic({ apiKey: settings().key, dangerouslyAllowBrowser: true, maxRetries: 1 });
-  const messages = [{ role: 'user', content: question }], content = []; let cost = 0, m;
+  const messages = [{ role: 'user', content: question }], content = []; let cost = 0, m, tries = 0;
+  const lock = await navigator.wakeLock?.request('screen').catch(() => null); // keep the screen from sleeping meanwhile
   try {
     for (let turn = 0; turn < 4; turn++) {
       const reply = client.beta.messages.stream({
@@ -53,7 +61,11 @@ async function ask(system, question, schema, searches, on) {
         betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
       });
       if (on) reply.on('streamEvent', e => on(e));
-      m = await reply.finalMessage();
+      try { m = await reply.finalMessage(); } catch (e) {
+        const kind = trouble(e); if (kind === 'refused' || ++tries >= TRIES) throw e;
+        on?.({ type: 'note', text: kind === 'busy' ? 'Claude is busy. Trying again' : 'The connection was cut. Trying again' });
+        await pause(kind === 'busy' ? 4000 * tries : 1000); await inFront(); turn--; continue;
+      }
       const u = m.usage; // Claude Opus 5.6 prices, plus one cent a search
       cost += ((u.input_tokens || 0) * 4 + (u.cache_creation_input_tokens || 0) * 5 + (u.cache_read_input_tokens || 0) * 0.2 + (u.output_tokens || 0) * 20) / 1e6 + (u.server_tool_use?.web_search_requests || 0) * 0.01;
       content.push(...m.content);
@@ -66,8 +78,11 @@ async function ask(system, question, schema, searches, on) {
       : /credit balance/i.test(t) ? 'Your Claude Console account is out of credit.'
       : /web search is not enabled/i.test(t) ? 'Web search is turned off in your Claude Console settings.'
       : e?.status === 429 ? 'Claude is busy or your limit is reached. Try again later.'
-      : e?.status ? `Claude could not do the research (error ${e.status}).` : 'Could not reach Claude. Check your internet.');
-  }
+      : trouble(e) === 'busy' ? 'Claude is overloaded right now. Try again in a few minutes.'
+      : e?.status ? `Claude could not do the research (error ${e.status}).`
+      : navigator.onLine === false ? 'You are offline. Try again when you have a connection.'
+      : `The connection to Claude was cut off ${TRIES} times. Keep Card Binder open on screen and try again.`);
+  } finally { lock?.release().catch(() => {}); }
   if (m.stop_reason !== 'end_turn') throw new Error('Claude did not finish the research. Try again.');
   return { content, cost };
 }
