@@ -359,6 +359,8 @@ async function exportExcel() {
       bold(['Set progress', 'Series', 'Have', 'Cards', 'Complete %']),
       ...sets.map(s => [s.name, s.serie, mine.get(s).size, s.cards.length, Math.round(mine.get(s).size / s.cards.length * 1000) / 10]), [],
       ['PSA 10 values only apply if a card is graded and comes back a 10. Blank means no real sale has been confirmed.']] },
+    ...(store.listChase().length ? [{ name: tabName('Chase list'), widths: [30, 24, 14, 20, 12, 14, 22, 60], rows: [bold(['Card', 'Set', 'Number', 'Rarity', 'Wanted', 'Ungraded', 'For deck', 'Why']), ...store.listChase().map(x => ({ ...x, c: cat.byId.get(x.card) })).filter(x => x.c)
+      .map(x => [x.c.name, x.c.set.name, numberText(x.c), x.c.rarity, x.qty, { usd: saved.get(keyOf(x.card, x.c.variants[0]))?.raw_usd }, store.listDecks().find(d => d.id === x.deck)?.name || '', x.why || ''])] }] : []),
     { name: 'All cards', widths: [24, ...W], filter: true, rows: [bold(['Set', ...COLS]), ...all.sort(byPsa).map(i => [i.c.set.name, ...line(i.c, i.variant, i, i.qty)])] },
     ...sets.map(s => {
       const have = all.filter(i => i.c.set === s).sort(byPsa);

@@ -6,7 +6,7 @@ const NAME = 'card-binder', DAY = 864e5, KEEP = 20, KINDS = ['raw', 'psa10'];
 const keyOf = (card, variant) => `${card} ${variant}`;
 const split = k => { const i = k.indexOf(' '); return { card: k.slice(0, i), variant: k.slice(i + 1) }; };
 
-const read = () => ({ items: {}, prices: {}, looked: {}, notes: {}, trade: { give: [], get: [] }, decks: [], backup: null, ...JSON.parse(localStorage.getItem(NAME) || '{}') });
+const read = () => ({ items: {}, prices: {}, looked: {}, notes: {}, trade: { give: [], get: [] }, decks: [], chase: [], backup: null, ...JSON.parse(localStorage.getItem(NAME) || '{}') });
 /** Re-reads before every change, so two open tabs cannot undo each other. */
 function change(fn) {
   const s = read(), out = fn(s);
@@ -81,8 +81,17 @@ export const setDeckCards = (id, changes) => onDeck(id, d => {
 });
 export const setDeckCard = (id, card, qty) => setDeckCards(id, { [card]: qty });
 export const setDeckPlan = (id, plan) => onDeck(id, d => { d.plan = cleanPlan(plan); });
-export const setDeckFormat = (id, format) => onDeck(id, d => { d.format = format; delete d.advice; });
-export const saveAdvice = (id, advice) => onDeck(id, d => { d.advice = advice; });
+export const setDeckFormat = (id, format) => onDeck(id, d => { d.format = format; delete d.advice; delete d.chase; });
+export const saveAdvice = (id, advice, key = 'advice') => onDeck(id, d => { d[key] = advice; });
+
+// ---------- chase list: cards wanted, and which deck they are for ----------
+export const listChase = () => read().chase;
+export const addChase = list => change(s => { let n = 0; for (const x of list) {
+  const old = s.chase.find(y => y.card === x.card && y.deck === x.deck);
+  if (old) { old.qty = x.qty; old.why ||= x.why || ''; } else { s.chase.push({ card: x.card, deck: x.deck, qty: x.qty, why: String(x.why || '').slice(0, 600), added: Date.now() }); n++; }
+} return n; });
+export const dropChase = (card, deck) => change(s => { s.chase = s.chase.filter(x => x.card !== card || x.deck !== deck); });
+
 export const swapCard = (id, swap) => onDeck(id, d => {
   if (!d.cards[swap.out]) throw new Error('That card is no longer in the deck.');
   if (!--d.cards[swap.out]) delete d.cards[swap.out];
@@ -130,8 +139,11 @@ export function importData(d) {
   const decks = d.decks ?? [];
   if (!Array.isArray(decks) || !decks.every(x => /^\w{1,40}$/.test(x?.id) && typeof x.name === 'string' && ['standard', 'expanded', 'casual'].includes(x.format) && x.cards && typeof x.cards === 'object'
     && Object.entries(x.cards).every(([c, q]) => /^[\w.\-!%?]{1,60}$/.test(c) && Number.isInteger(q) && q > 0 && q <= 60))) bad();
+  const chase = d.chase ?? [];
+  if (!Array.isArray(chase) || !chase.every(x => /^[\w.\-!%?]{1,60}$/.test(x?.card) && /^\w{1,40}$/.test(x.deck) && Number.isInteger(x.qty) && x.qty > 0 && x.qty <= 60)) bad();
   return change(s => {
     let items = 0, prices = 0;
+    for (const x of chase) if (!s.chase.some(y => y.card === x.card && y.deck === x.deck)) s.chase.push({ card: x.card, deck: x.deck, qty: x.qty, why: String(x.why || '').slice(0, 600), added: Number(x.added) || Date.now() });
     for (const x of decks) if (!s.decks.some(y => y.id === x.id)) s.decks.push({ id: x.id, name: x.name.slice(0, 40), format: x.format, cards: x.cards, plan: cleanPlan(x.plan) });
     for (const i of d.items) { const k = keyOf(i.card, i.variant); if (!Object.hasOwn(s.items, k)) { s.items[k] = { qty: i.qty, updated: Number(i.updated) || Date.now() }; items++; } }
     for (const p of d.prices) prices += record(s, keyOf(p.card, p.variant), p.kind, { usd: p.usd, source: p.source, at: p.checked, ...(p.basis && { basis: p.basis }) });
@@ -141,7 +153,7 @@ export function importData(d) {
 
 export function makeBackup() {
   const s = read();
-  return { format: 'card-binder-1', made: new Date().toISOString(), decks: s.decks.map(({ id, name, format, cards, plan }) => ({ id, name, format, cards, plan })),
+  return { format: 'card-binder-1', made: new Date().toISOString(), chase: s.chase, decks: s.decks.map(({ id, name, format, cards, plan }) => ({ id, name, format, cards, plan })),
     items: Object.entries(s.items).map(([k, i]) => ({ ...split(k), ...i })),
     prices: Object.entries(s.prices).flatMap(([k, p]) => KINDS.flatMap(kind => (p[kind] || []).map(e => ({ ...split(k), kind, usd: e.usd, source: e.source, basis: e.basis ?? null, checked: e.at })))) };
 }

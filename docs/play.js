@@ -96,9 +96,9 @@ export function checkDeck(cat, deck) {
 }
 
 /** True if swapping one card for another adds no new rule problem and no new gap in an evolution line. */
-export function swapIsSound(cat, deck, out, into) {
-  if (!deck.cards[out]) return false;
-  const cards = { ...deck.cards, [into]: (deck.cards[into] || 0) + 1 }; if (!--cards[out]) delete cards[out];
+export function swapIsSound(cat, deck, out, into) { // no `out` means simply adding a card, which needs room
+  if (out ? !deck.cards[out] : Object.values(deck.cards).reduce((x, y) => x + y, 0) >= 60) return false;
+  const cards = { ...deck.cards, [into]: (deck.cards[into] || 0) + 1 }; if (out && !--cards[out]) delete cards[out];
   const a = checkDeck(cat, deck), b = checkDeck(cat, { ...deck, cards });
   return b.rules.length <= a.rules.length && b.tips.every(t => a.tips.includes(t));
 }

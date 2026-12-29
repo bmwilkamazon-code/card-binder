@@ -1,7 +1,7 @@
 // Lets the installed app open without a connection: use the network when there is one, else the last copy.
-const APP = 'card-binder-app-6', PICS = 'card-binder-pics-1';
+const APP = 'card-binder-app-7', PICS = 'card-binder-pics-1';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(APP).then(c => c.addAll(
-  ['./', 'style.css', 'app.js', 'catalog.js', 'variants.js', 'xlsx.js', 'pricing.js', 'store.js', 'research.js', 'play.js', 'extra.js', 'rarity.js', 'data/catalog.json', 'icon.svg', 'icon-192.png', 'manifest.webmanifest']))); });
+  ['./', 'style.css', 'app.js', 'catalog.js', 'variants.js', 'xlsx.js', 'pricing.js', 'store.js', 'research.js', 'play.js', 'extra.js', 'rarity.js', 'trainers.js', 'data/catalog.json', 'data/trainers.json', 'icon.svg', 'icon-192.png', 'manifest.webmanifest']))); });
 self.addEventListener('activate', e => e.waitUntil(clients.claim()));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);

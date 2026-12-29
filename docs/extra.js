@@ -1,6 +1,7 @@
 // The Trade and Decks screens.
 import { FORMATS, isLegal, copiesFor, checkDeck, compareTrade, swapIsSound, TYPES, SPEEDS, DAMAGE, TARGETS, cleanPlan, hasPlan, fitsPlan, fittingAttack, describeAttack, attacksOf, isBasicEnergy, energyTypes, energyNow, setEnergy, recommendEnergy } from './play.js';
 import { deckAdvice, rateTrade, RATINGS, settings, saveSettings } from './research.js';
+import { deckFacts, suggestTrainers, wantedPokemon } from './trainers.js';
 import { search } from './catalog.js';
 import { variantLabel } from './variants.js';
 import { raritySymbol, marksOf } from './rarity.js';
@@ -105,12 +106,30 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
   }
 
   // ---------- decks ----------
-  let open = null, working = null, problem = null;
+  let open = null, working = null, problem = null, texts = null, mineOnly = false, wide = {};
+  const loadTexts = () => { if (texts) return; texts = {}; fetch('data/trainers.json').then(r => r.ok ? r.json() : Promise.reject()).then(t => { texts = t; show('decks'); }).catch(() => { texts = null; }); };
+  const chasing = (id, deck) => store.listChase().some(x => x.card === id && x.deck === deck);
+  const chase = (list, deck) => attempt(() => { const n = store.addChase(list.map(x => ({ ...x, deck }))); show(); toast(n ? `Added ${plural(n, 'card')} to your chase list.` : 'Already on your chase list.'); });
+
+  function chaseScreen() {
+    const cat = getCat(), count = counts(), decks = new Map(store.listDecks().map(d => [d.id, d])), saved = new Map(store.listPrices().map(p => [`${p.card} ${p.variant}`, p]));
+    const l = store.listChase().map(x => { const c = cat.byId.get(x.card); if (!c) return null; const v = c.variants[0], k = `${c.id} ${v}`, own = copiesFor(cat, c, count);
+      if (!busy.has(k) && !tried.has(k)) { busy.add(k); store.getPrice(c.id, v).catch(() => {}).then(() => { busy.delete(k); tried.add(k); if (!busy.size && !sheet.open) show('decks'); }); }
+      return { ...x, c, v, k, own, usd: saved.get(k)?.raw_usd ?? null, short: Math.max(0, x.qty - own) }; }).filter(Boolean);
+    const need = l.filter(x => x.short), total = need.reduce((s, x) => s + (x.usd || 0) * x.short, 0), blank = need.filter(x => x.usd == null).length;
+    return [h('header', { class: 'top' }, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, 'Chase list'), l.length > 0 && h('span', { class: 'soft' }, `${plural(need.reduce((s, x) => s + x.short, 0), 'card')} to find, about ${usd(total)}${blank ? `, ${blank} without a price` : ''}`)), h('button', { onclick: () => { open = null; show(); } }, 'All decks'))),
+      h('div', { class: 'body' }, !l.length ? h('p', { class: 'empty' }, 'Nothing here yet. Open a deck and add cards from its suggestions.') : [h('p', { class: 'soft' }, 'Ungraded prices for the printing shown. For Trainers and Energy, any printing works in a deck.'),
+        h('ul', { class: 'lines chase' }, l.map(x => h('li', null, picture(x.c, x.v), h('div', null, h('b', null, x.c.name), h('div', { class: 'soft' }, `${x.c.set.name} · ${numberText(x.c)}${x.c.rarity ? ' · ' : ''}`, raritySymbol(x.c), x.c.rarity),
+          h('div', null, x.short ? `Need ${x.short} · ${x.usd != null ? `${usd(x.usd)} each` : busy.has(x.k) ? 'checking price…' : 'no price'}` : 'You have it now'), h('div', { class: 'soft' }, `For ${decks.get(x.deck)?.name || 'a deleted deck'}${x.why ? `. ${x.why}` : ''}`),
+          h('div', { class: 'row' }, x.short > 0 && h('button', { onclick: () => openCard(x.c) }, 'I got it'), h('button', { onclick: () => attempt(() => { store.dropChase(x.card, x.deck); show(); toast(`Removed ${x.c.name}.`, 'Undo', () => attempt(() => { store.addChase([x]); show(); })); }) }, 'Remove'))))))])];
+  }
   function decksScreen() {
+    if (open === 'chase') return chaseScreen();
     const cat = getCat(), deck = store.listDecks().find(d => d.id === open), count = counts();
+    loadTexts();
     if (!deck) {
       const l = store.listDecks();
-      return [h('header', { class: 'top' }, h('h1', null, 'Decks')), h('div', { class: 'body' },
+      return [h('header', { class: 'top' }, h('h1', null, 'Decks')), h('div', { class: 'body' }, h('button', { class: 'wide', onclick: () => { open = 'chase'; show(); scrollTo(0, 0); } }, `Chase list (${store.listChase().length})`),
         l.length ? h('ul', { class: 'list sets' }, l.map(d => { const r = checkDeck(cat, d); return h('li', null, h('button', { onclick: () => { open = d.id; problem = null; show(); scrollTo(0, 0); } }, h('span', null, h('b', null, d.name), h('span', { class: r.rules.length ? 'soft bad' : 'soft' }, `${FORMATS[d.format]} · ${r.rules.length ? plural(r.rules.length, 'thing') + ' to fix' : 'ready to play'}`)), h('span', { class: 'num' }, `${r.total}/60`))); }))
           : h('p', { class: 'empty' }, 'Build a deck to see what you own, what is missing and whether it follows the rules.'),
         h('form', { class: 'entry', onsubmit: e => { e.preventDefault(); const f = e.target; attempt(() => { open = store.newDeck(f.deckname.value, f.format.value); show(); }); } }, h('strong', null, 'New deck'),
@@ -128,7 +147,8 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
         focusPanel(cat, deck, plan, r), energyPanel(cat, deck, plan, r, count),
         kinds.map(([k, title]) => { const l = r.list.filter(x => !isBasicEnergy(x.c) && (k ? x.c.kind === k : !kinds.some(y => y[0] && y[0] === x.c.kind))).sort((a, b) => a.c.name.localeCompare(b.c.name)); return l.length > 0 && [h('h3', null, `${title} (${l.reduce((s, x) => s + x.qty, 0)})`),
           h('ul', { class: 'lines' }, l.map(x => { const own = copiesFor(cat, x.c, count); return h('li', null, picture(x.c), h('div', null, h('b', null, x.c.name), h('div', { class: 'soft' }, `${x.c.set.name} · ${numberText(x.c)}`), h('div', { class: own < x.qty ? 'bad' : 'soft' }, own < x.qty ? `You have ${own} of ${x.qty}` : 'You have enough')), step(x.qty, () => set(x.c, x.qty - 1), () => set(x.c, x.qty + 1), x.c.name)); }))]; }),
-        advicePanel(cat, deck, r, count, plan),
+        missing.length > 0 && h('button', { class: 'wide', onclick: () => chase(missing.map(x => ({ card: x.c.id, qty: x.qty, why: 'Already in the deck list' })), deck.id) }, `Add the ${plural(n, 'card')} I still need to my chase list`),
+        trainerPanel(cat, deck, plan, count), advicePanel(cat, deck, r, count, plan), advicePanel(cat, deck, r, count, plan, true),
         h('button', { class: 'wide', onclick: () => attempt(() => { const old = deck; store.deleteDeck(deck.id); open = null; show(); toast(`Deleted ${old.name}.`, 'Undo', () => attempt(() => { store.restoreDeck(old); show(); })); }) }, 'Delete this deck'))];
   }
   const focusText = p => [p.types.length && `${p.types.join(' and ')} types`, p.speed !== 'any' && SPEEDS[p.speed], p.damage > 0 && `attacks of ${DAMAGE[p.damage]} damage`, p.target !== 'any' && `damage to ${TARGETS[p.target]}`].filter(Boolean).join('; ');
@@ -158,22 +178,40 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
       rec && !rec.anyType && !same && h('button', { onclick: () => apply({ ...Object.fromEntries(Object.keys(now).map(t => [t, 0])), ...rec.by }) }, 'Use the recommended amounts'),
       h('p', { class: 'soft' }, room > 0 ? `Room for ${plural(room, 'more card')}.` : room === 0 ? 'The deck is full at 60 cards.' : `${plural(-room, 'card')} over the limit.`));
   }
-  function advicePanel(cat, deck, r, count, plan) {
+  function trainerPanel(cat, deck, plan, count) {
+    if (!r60(deck) && !plan.types.length) return h('section', { class: 'note' }, h('h2', null, 'Trainers that suit this deck'), h('p', null, 'Add a Pokémon or choose a type to see suggestions.'));
+    const full = 60 - r60(deck) <= 0, all = suggestTrainers(cat, texts || {}, deck, deckFacts(cat, deck, plan, recommendEnergy(cat, deck, plan)), count).filter(x => x.inDeck < 4 && (!mineOnly || x.own));
+    const group = (title, kind) => { const l = all.filter(x => x.kind === kind), n = wide[kind] ? 20 : 4; return l.length > 0 && [h('h3', null, title), h('ul', { class: 'lines' }, l.slice(0, n).map(x => h('li', null, picture(x.c), h('div', null, h('b', null, x.c.name), h('div', null, x.why), h('details', null, h('summary', null, 'What it does'), h('p', { class: 'soft' }, x.text)),
+        h('div', { class: x.own ? 'own' : 'soft' }, `${x.own ? `You have ${x.own}` : 'Not in your binder'}${x.inDeck ? ` · ${x.inDeck} in deck` : ''}`)),
+      h('div', { class: 'acts' }, h('button', { disabled: full, 'aria-label': `Add ${x.c.name} to deck`, onclick: () => attempt(() => { const id = Object.keys(deck.cards).find(i => cat.byId.get(i)?.name === x.c.name) || x.c.id; store.setDeckCard(deck.id, id, (deck.cards[id] || 0) + 1); show(); }) }, 'Add'),
+        x.own <= x.inDeck && h('button', { disabled: chasing(x.c.id, deck.id), 'aria-label': `Chase ${x.c.name}`, onclick: () => chase([{ card: x.c.id, qty: x.own + 1, why: x.why }], deck.id) }, chasing(x.c.id, deck.id) ? 'Chasing' : 'Chase'))))),
+      l.length > 4 && h('button', { onclick: () => { wide[kind] = !wide[kind]; show(); } }, wide[kind] ? 'Show fewer' : `Show more ${title}`)]; };
+    return h('section', { class: 'note' }, h('h2', null, 'Trainers that suit this deck'), h('p', { class: 'soft' }, 'Matched from the text printed on each card. This shows what a card can do here, not how strong it is in tournaments.'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mineOnly, onchange: e => { mineOnly = e.target.checked; show(); } }), 'Only cards in my binder'),
+      full && h('p', null, 'The deck is full at 60 cards. Take something out to add one of these.'),
+      !texts || !Object.keys(texts).length ? h('p', { role: 'status' }, 'Loading Trainer cards…') : all.length ? [group('Items', 'Item'), group('Supporters', 'Supporter'), group('Stadiums', 'Stadium'), group('Pokémon Tools', 'Tool')] : h('p', null, mineOnly ? 'None of the Trainers in your binder match this deck.' : 'No Trainers match this deck.'));
+  }
+  const r60 = deck => Object.values(deck.cards).reduce((a, b) => a + b, 0);
+  /** Swap ideas from Claude: from spare cards, or with `hunt`, from cards not owned yet. */
+  function advicePanel(cat, deck, r, count, plan, hunt = false) {
+    const key2 = hunt ? 'chase' : 'advice', me = deck.id + key2;
     const spare = [...count.keys()].map(id => cat.byId.get(id)).filter(c => c && c.kind && isLegal(cat, c, deck.format) && copiesFor(cat, c, count) > r.list.reduce((s, x) => s + (x.c.id === c.id || (c.kind !== 'Pokemon' && x.c.name === c.name) ? x.qty : 0), 0));
     const types = new Set(r.list.filter(x => x.c.kind === 'Pokemon').flatMap(x => x.c.types)), names = new Set(r.list.flatMap(x => [x.c.name, x.c.from]));
     const score = c => (names.has(c.name) || names.has(c.from) ? 4 : 0) + (c.kind === 'Trainer' ? 2 : 0) + (c.types.some(t => types.has(t)) ? 1 : 0) + (hasPlan(plan) && fitsPlan(c, plan) ? 3 : 0);
-    const pool = spare.sort((a, b) => score(b) - score(a)).slice(0, 60), { key } = settings(), a = deck.advice;
-    const ask = async () => { working = deck.id; problem = null; show(); try { const got = await deckAdvice(deck, r.list, pool, FORMATS[deck.format], focusText(plan)), ok = got.swaps.filter(s => swapIsSound(cat, deck, s.out, s.in)); store.saveAdvice(deck.id, { ...got, swaps: ok, dropped: got.dropped + got.swaps.length - ok.length }); } catch (e) { problem = e.message; } working = null; show('decks'); };
-    return h('div', { class: 'note' }, h('strong', null, 'Deck advice from Claude'),
-      a && [h('p', null, a.summary), a.swaps.map(s => { const o = cat.byId.get(s.out), i = cat.byId.get(s.in); return o && i && h('div', { class: 'swap' }, h('p', null, h('b', null, `Swap 1 ${o.name} (${numberText(o)}) for 1 ${i.name} (${numberText(i)})`)), h('p', null, s.why), h('p', { class: 'soft' }, `The card says: “${s.quote}”`),
-          swapIsSound(cat, deck, s.out, s.in) ? h('button', { onclick: () => attempt(() => { store.swapCard(deck.id, s); show(); }) }, 'Make this swap') : null); }),
-        !a.swaps.length && h('p', null, 'No swap from your own cards could be backed up by what the cards say.'), a.dropped > 0 && h('p', { class: 'soft' }, `${plural(a.dropped, 'suggestion')} left out because the app could not confirm the card text, or the swap would break the deck.`),
+    const facts = hunt && deckFacts(cat, deck, plan, recommendEnergy(cat, deck, plan));
+    const pool = !hunt ? spare.sort((a, b) => score(b) - score(a)).slice(0, 60) : [...wantedPokemon(cat, deck, facts, plan, count, fitsPlan), ...suggestTrainers(cat, texts || {}, deck, facts, count).filter(x => !x.own && !x.inDeck).slice(0, 35).map(x => x.c)], { key } = settings(), a = deck[key2];
+    const ask = async () => { working = me; problem = null; show(); try { const got = await deckAdvice(deck, r.list, pool, FORMATS[deck.format], focusText(plan), hunt), ok = got.swaps.filter(s => swapIsSound(cat, deck, s.out, s.in)); store.saveAdvice(deck.id, { ...got, swaps: ok, dropped: got.dropped + got.swaps.length - ok.length }, key2); } catch (e) { problem = { me, text: e.message }; } working = null; show('decks'); };
+    return h('div', { class: 'note' }, h('h2', null, hunt ? 'Make this deck better' : 'Deck advice from Claude'),
+      a && [h('p', null, a.summary), a.swaps.map(s => { const o = cat.byId.get(s.out), i = cat.byId.get(s.in); return (o || !s.out) && i && h('div', { class: 'swap' }, h('p', null, h('b', null, `${o ? `Swap 1 ${o.name} (${numberText(o)}) for` : 'Add'} 1 ${i.name} (${hunt ? `${i.set.name} ` : ''}${numberText(i)})`)), h('p', null, s.why), h('p', { class: 'soft' }, `The card says: “${s.quote}”`),
+          hunt ? h('button', { disabled: chasing(i.id, deck.id), onclick: () => chase([{ card: i.id, qty: copiesFor(cat, i, count) + 1, why: s.why }], deck.id) }, chasing(i.id, deck.id) ? 'On your chase list' : 'Add to chase list')
+          : swapIsSound(cat, deck, s.out, s.in) ? h('button', { onclick: () => attempt(() => { store.swapCard(deck.id, s); show(); }) }, 'Make this swap') : null); }),
+        !a.swaps.length && h('p', null, `No suggestion from ${hunt ? 'the cards checked' : 'your own cards'} could be backed up by what the cards say.`), a.dropped > 0 && h('p', { class: 'soft' }, `${plural(a.dropped, 'suggestion')} left out because the app could not confirm the card text, or the swap would break the deck.`),
         a.sources.length > 0 && h('p', null, 'Pages read: ', a.sources.map((u, i) => [i ? ', ' : '', link(u, new URL(u).hostname.replace('www.', ''))])), h('p', { class: 'soft' }, `${day(a.at)}, cost about ${usd(a.cost)}. This is Claude’s opinion of how the cards work together, not a tested result.`)],
-      problem && h('p', { class: 'bad', role: 'alert' }, problem),
-      working === deck.id ? h('p', { role: 'status' }, 'Claude is reading your cards. This can take a few minutes, so keep the app open.')
-        : !key ? h('p', { class: 'soft' }, 'Add your Claude key under More to get swap ideas from cards you own.') : !r.list.length ? h('p', { class: 'soft' }, 'Add some cards to the deck first.')
-        : !pool.length ? h('p', { class: 'soft' }, `You have no spare cards that are legal in ${FORMATS[deck.format]}, so there is nothing to swap in.`)
-        : [!a && h('p', { class: 'soft' }, `Claude compares this deck with ${plural(pool.length, 'spare card')} you own, using the text printed on them. This sends the deck and those cards to Claude. It is charged to your Console account and costs more than a price look-up.`), h('button', { disabled: !!working, onclick: ask }, a ? 'Ask again' : 'Suggest swaps')]);
+      problem?.me === me && h('p', { class: 'bad', role: 'alert' }, problem.text),
+      working === me ? h('p', { role: 'status' }, 'Claude is reading the cards. This can take a few minutes, so keep the app open.')
+        : !key ? h('p', { class: 'soft' }, hunt ? 'Add your Claude key under More to have Claude pick cards worth chasing. The suggestions above work without it.' : 'Add your Claude key under More to get swap ideas from cards you own.') : !r.list.length ? h('p', { class: 'soft' }, 'Add some cards to the deck first.')
+        : !pool.length ? h('p', { class: 'soft' }, hunt ? 'No cards to compare yet.' : `You have no spare cards that are legal in ${FORMATS[deck.format]}, so there is nothing to swap in.`)
+        : [!a && h('p', { class: 'soft' }, `Claude compares this deck with ${hunt ? `${plural(pool.length, 'card')} you do not own that suit it` : `${plural(pool.length, 'spare card')} you own`}, using the text printed on them. This sends the deck and those cards to Claude. It is charged to your Console account and costs more than a price look-up.`), h('button', { disabled: !!working, onclick: ask }, a ? 'Ask again' : hunt ? 'Find cards to chase' : 'Suggest swaps')]);
   }
   return { tradeScreen, decksScreen, home: () => { open = null; } };
 }

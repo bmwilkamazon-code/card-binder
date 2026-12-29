@@ -8,7 +8,7 @@ import { attackText } from './attacks.mjs';
 const API = 'https://api.tcgdex.net/v2', PAGE = 250;
 const FIELDS = `id localId name image category hp types stage evolveFrom regulationMark
   legal{standard expanded} set{id} variants{normal reverse holo firstEdition wPromo}
-  variants_detailed{type subtype size foil stamp} attacks{cost name effect damage}`;
+  variants_detailed{type subtype size foil stamp} attacks{cost name effect damage} effect trainerType`;
 
 async function get(url, init) {
   for (let i = 1; ; i++) {
@@ -68,4 +68,9 @@ const out = { built: new Date().toISOString().slice(0, 10),
 await mkdir('data', { recursive: true });
 await writeFile('data/cards-full.json', JSON.stringify([...cards.values()]));
 await writeFile('docs/data/catalog.json', JSON.stringify(out));
+// Trainer texts for deck suggestions, newest printing of each name: { name: [kind, text] }.
+const NAMES = { G: 'Grass', R: 'Fire', W: 'Water', L: 'Lightning', P: 'Psychic', F: 'Fighting', D: 'Darkness', M: 'Metal', Y: 'Fairy', N: 'Dragon', C: 'Colorless' }, trainers = {};
+for (const c of [...cards.values()].sort((a, b) => setIndex.get(a.set.id) - setIndex.get(b.set.id))) if (c.category === 'Trainer' && c.effect && /^(Item|Supporter|Stadium|Tool)$/.test(c.trainerType))
+  trainers[c.name] = [c.trainerType, c.effect.replace(/<[^>]+>/g, '').replace(/\{([GRWLPFDMYNC])\}/g, (_, l) => NAMES[l] + ' ').replace(/\s+/g, ' ').trim()];
+await writeFile('docs/data/trainers.json', JSON.stringify(trainers));
 console.log(`${physical.length} sets, ${rows.length} cards, ${out.variants.length} kinds of variant, ${rows.filter(r => !r[5]).length} without a picture`);

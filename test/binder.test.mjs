@@ -209,3 +209,30 @@ test('a saved deck cannot be pushed over 60 cards, and its focus is backed up', 
   s.setDeckPlan(id, { types: ['Fire'], speed: 'fast', damage: '100', target: 'bench' }); const f = JSON.parse(JSON.stringify(s.makeBackup())); mem = {}; s.importData(f);
   assert.deepEqual(s.listDecks()[0].plan, { types: ['Fire'], speed: 'fast', damage: 100, target: 'bench' });
 });
+test('Trainers are matched to what the deck can really use', async () => {
+  const t = await import('../docs/trainers.js'), p = await import('../docs/play.js'), { readFileSync } = await import('node:fs'), texts = JSON.parse(readFileSync(new URL('../docs/data/trainers.json', import.meta.url), 'utf8'));
+  const std = n => card(n, c => c.standard && c.img), none = p.cleanPlan({});
+  const names = (l, plan = none) => { const deck = { format: 'standard', cards: Object.fromEntries(l.map(n => [std(n).id, 4])) }; return new Map(t.suggestTrainers(cat, texts, deck, t.deckFacts(cat, deck, plan, p.recommendEnergy(cat, deck, plan)), new Map()).map(x => [x.c.name, x])); };
+  const d = names(['Dreepy', 'Drakloak', 'Dragapult ex']), f = names(['Froakie']), h = names(["Hop's Phantump", "Hop's Trevenant"]), m = names(['Riolu', 'Mega Lucario ex']), only = names([], p.cleanPlan({ types: ['Fire'] }));
+  for (const n of ['Rare Candy', 'Firebreather', 'Dragon Elixir', "Boss's Orders", 'Ultra Ball', 'Grand Tree']) assert.ok(d.has(n), n);
+  for (const n of ['Wondrous Patch', "Misty's Vitality", "Team Rocket's Factory", "Hop's Bag", 'Love Ball', 'Binding Mochi', 'Mega Signal', 'Gravity Mountain', 'Haban Berry', 'Tera Orb', 'Jett']) assert.ok(!d.has(n), n);
+  assert.ok(f.has("Misty's Vitality") && f.has('Surfing Beach') && !f.has('Rare Candy') && !f.has('Firebreather')); assert.ok(h.has("Hop's Bag") && h.has('Postwick')); assert.ok(m.has('Mega Signal') && m.has('Fighting Gong') && !m.has('Jett'));
+  assert.ok(only.has('Firebreather') && !only.has("Misty's Vitality")); assert.match(f.get("Misty's Vitality").why, /Water Energy.*Energy/);
+  for (const x of d.values()) assert.ok(isLegal(cat, x.c, 'standard'));
+  assert.ok(d.has('Prime Catcher') && !names(['Dreepy', 'Hyper Aroma']).has('Prime Catcher'));
+  const deck = { format: 'standard', cards: { [std('Dreepy').id]: 4, [std('Dragapult ex').id]: 3 } }, w = t.wantedPokemon(cat, deck, t.deckFacts(cat, deck, none, null), none, new Map(), p.fitsPlan).map(c => c.name);
+  assert.equal(w[0], 'Drakloak'); assert.ok(!w.includes('Dragapult ex'));
+});
+test('the chase list saves once per deck and survives a backup', async () => {
+  let mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } };
+  const s = await import('../docs/store.js'), x = { card: 'swsh3-136', deck: 'd1', qty: 1, why: 'x' };
+  assert.equal(s.addChase([x]), 1); assert.equal(s.addChase([{ ...x, qty: 2 }]), 0); assert.equal(s.listChase()[0].qty, 2);
+  const f = JSON.parse(JSON.stringify(s.makeBackup())); mem = {}; s.importData(f); s.importData(f); assert.equal(s.listChase().length, 1); s.dropChase('swsh3-136', 'd1'); assert.equal(s.listChase().length, 0);
+  assert.throws(() => s.importData({ ...f, chase: [{ card: '<b>', deck: 'd', qty: 1 }] }));
+});
+test('chase advice may add a card only when there is room', async () => {
+  const { readAdvice } = await import('../docs/research.js'), c = [{ type: 'text', text: JSON.stringify({ swaps: [{ out_id: 'NONE', in_id: 'b', why: 'w', quote: 'Draw 3 cards.' }], summary: '' }) }], t = new Map([['b', 'Draw 3 cards.']]);
+  assert.equal(readAdvice(c, new Set(['a']), t).swaps.length, 0); assert.equal(readAdvice(c, new Set(['a']), t, true).swaps[0].out, null);
+  const basic = card('Dreepy', c => c.standard).id, fire = card('Fire Energy').id, hilda = card('Hilda').id;
+  assert.equal(swapIsSound(cat, { format: 'standard', cards: { [basic]: 4, [fire]: 56 } }, null, hilda), false); assert.equal(swapIsSound(cat, { format: 'standard', cards: { [basic]: 4, [fire]: 50 } }, null, hilda), true);
+});
