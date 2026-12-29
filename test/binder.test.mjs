@@ -312,3 +312,9 @@ test('PriceCharting prices are taken only from the right page', async () => {
   assert.deepEqual(run(1135.25, 'PSA 10 $1,135.25'), { usd: 1135.25, url, source: 'PriceCharting', basis: 'guide', fits: true });
   assert.equal(run(1135.25, 'PSA 10 $1,135.25', false).basis, 'estimate'); assert.equal(run(999, 'PSA 10 $1,135.25'), null);
 });
+test('a bulk update picks only cards that need a PSA 10 price', async () => {
+  const store = await import('../docs/store.js'), now = Date.now(), old = now - 40 * 864e5, i = (card, x) => ({ card, variant: 'holo', ...x });
+  store.saveNote('t-done', 'holo', { at: now, cost: 0.2, guide: null }); store.saveNote('t-older-app', 'holo', { at: now, cost: 0.9 });
+  const got = store.needPsa([i('t-none', { raw_usd: 1 }), i('t-fresh', { psa_usd: 5, psa_at: now }), i('t-stale', { psa_usd: 5, psa_at: old, raw_usd: 9 }), i('t-done'), i('t-older-app', { raw_usd: 5 })]);
+  assert.deepEqual(got.map(x => x.card), ['t-stale', 't-older-app', 't-none']); assert.equal(store.usualCost(), 0.2);
+});

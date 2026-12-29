@@ -126,9 +126,9 @@ export const deleteDeck = id => change(s => { s.decks = s.decks.filter(d => d.id
 export const restoreDeck = deck => change(s => { if (!s.decks.some(d => d.id === deck.id)) s.decks.push(deck); });
 
 /** Saved prices. Once a day the ungraded price is checked against TCGplayer's market price. */
-export async function getPrice(card, variant) {
+export async function getPrice(card, variant, force = false) {
   const k = keyOf(card, variant), now = view(read(), k);
-  if (now.looked > Date.now() - DAY) return now;
+  if (!force && now.looked > Date.now() - DAY) return now;
   let usd;
   try {
     const r = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(card)}`, { signal: AbortSignal.timeout(12000) });
@@ -183,3 +183,15 @@ export function makeBackup() {
     prices: Object.entries(s.prices).flatMap(([k, p]) => KINDS.flatMap(kind => (p[kind] || []).map(e => ({ ...split(k), kind, usd: e.usd, source: e.source, basis: e.basis ?? null, checked: e.at })))) };
 }
 export const markBackup = () => change(s => { s.backup = Date.now(); });
+
+/** Cards whose PSA 10 price is missing, only an estimate, or over a month old, and not looked up lately. Most valuable first. */
+export function needPsa(list, now = Date.now()) {
+  const fresh = t => t > now - 30 * DAY, notes = read().notes;
+  return list.filter(i => { const n = notes[keyOf(i.card, i.variant)]; return !(n && 'guide' in n && fresh(n.at)) && !(i.psa_usd != null && fresh(i.psa_at)); })
+    .sort((a, b) => (b.raw_usd || 0) - (a.raw_usd || 0));
+}
+/** What a look-up has cost lately on this device, or null before the first one. */
+export function usualCost() {
+  const l = Object.values(read().notes).filter(n => 'guide' in n && n.cost > 0).sort((a, b) => b.at - a.at).slice(0, 20);
+  return l.length ? l.reduce((s, n) => s + n.cost, 0) / l.length : null;
+}

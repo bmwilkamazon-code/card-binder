@@ -80,6 +80,52 @@ function investigate(card, variant) {
   return working.get(k);
 }
 
+// ---------- update many values at once ----------
+let bulk = null; // { kind, total, done, found, check, cost, stop, over, error }
+async function runBulk(kind, list, size, one) {
+  const b = bulk = { kind, total: list.length, done: 0, found: 0, check: [], cost: 0, stop: false, over: false, error: null, failed: 0 }, left = [...list]; let bad = 0;
+  updateSheet(true);
+  await Promise.all(Array.from({ length: size }, async () => {
+    for (let i; !b.stop && (i = left.shift());) {
+      try { await one(i, b); bad = 0; } catch (e) { b.failed++; b.error = e.message; if (e.stop || ++bad >= 3) b.stop = true; }
+      b.done++; updateSheet(true);
+    }
+  }));
+  b.over = true; updateSheet(true);
+  if (tab === 'binder' && !/INPUT|SELECT/.test(document.activeElement?.tagName)) { const y = scrollY; show(); scrollTo(0, y); }
+  if (!sheet.open) toast(b.error ? `Update stopped early. ${b.error}` : 'Your values are updated.');
+}
+const updateRaw = () => runBulk('raw', owned(), 4, async (i, b) => {
+  const p = await store.getPrice(i.card, i.variant, true), it = items.get(keyOf(i.card, i.variant)); if (it) Object.assign(it, p);
+  if (p.looked > Date.now() - 6e4 && p.raw_usd != null) b.found++; else if (!(p.looked > Date.now() - 6e4)) throw new Error('Some prices could not be reached. Check your internet.');
+});
+const updatePsa = list => runBulk('psa', list, 2, async (i, b) => {
+  const n = await investigate(i.c, i.variant); b.cost += n.cost || 0;
+  if (n.held.some(x => x.entry.kind === 'psa10')) b.check.push(i); else if (n.guide || n.psa?.length) b.found++;
+});
+function updateSheet(onlyIfOpen) {
+  if (onlyIfOpen && !(sheet.open && sheet.firstChild?.dataset?.update)) return;
+  const b = bulk, going = b && !b.over, all = owned(), need = store.needPsa(all), each = store.usualCost(), key = settings().key;
+  const about = n => usd(n * (each ?? 0.31)), sizes = [...new Set([10, 25, need.length].map(n => Math.min(n, need.length)))];
+  const status = b && h('div', { class: 'note' }, h('p', { role: 'status' }, h('b', null, going ? (b.stop ? 'Stopping after the cards in progress…' : `Updating: ${b.done} of ${b.total}`) : `${b.stop ? 'Stopped' : 'Finished'}: ${b.done} of ${plural(b.total, 'card')}`)),
+    h('p', null, `${plural(b.found, b.kind === 'raw' ? 'ungraded price' : 'PSA 10 price')} found.${b.kind === 'psa' ? ` Cost so far about ${usd(b.cost)}.` : ''}${b.failed ? ` ${plural(b.failed, 'card')} could not be checked.` : ''}`),
+    b.error && h('p', { class: 'bad', role: 'alert' }, b.error),
+    b.check.length > 0 && [h('p', null, 'Check these before they are saved:'), b.check.map(i => h('p', null, h('button', { class: 'link', onclick: () => openCard(i.c, i.variant) }, `${i.c.name} ${numberText(i.c)}`)))],
+    going && !b.stop && h('button', { onclick: () => { b.stop = true; updateSheet(true); } }, 'Stop'));
+  const top = sheet.scrollTop;
+  sheet.replaceChildren(h('div', { class: 'sheet', 'data-update': '1' },
+    h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Update values'), h('button', { onclick: () => sheet.close() }, 'Close')), status,
+    going ? h('p', { class: 'soft' }, 'You can close this and keep using the app, but keep the app open on screen until it finishes.') : [
+      h('h3', null, 'Ungraded values'), h('p', { class: 'soft' }, 'Today’s TCGplayer prices for every card in your binder. Free.'),
+      h('button', { class: 'go wide', onclick: updateRaw }, `Update ${plural(all.length, 'card')}`),
+      h('h3', null, 'PSA 10 values'),
+      !key ? h('p', { class: 'soft' }, 'Claude looks these up. Add your key under More first.')
+        : !need.length ? h('p', null, 'Every card has been looked up in the last 30 days.')
+        : [h('p', { class: 'soft' }, `${plural(need.length, 'card')} without a PSA 10 price from the last 30 days, most valuable first. Claude looks up each one, and it uses your Claude Console credit. ${each == null ? 'The cost is a guess until your first look-up.' : 'The cost is based on your recent look-ups.'}`),
+          sizes.map(n => h('button', { class: 'wide', onclick: () => updatePsa(need.slice(0, n)) }, `${n === need.length ? (n === 1 ? 'Look up 1 card' : `Look up all ${n}`) : `Look up the top ${n}`}, about ${about(n)}`))]]));
+  if (!sheet.open) sheet.showModal(); sheet.scrollTop = top;
+}
+
 // ---------- card sheet: picture, variant, values, confirm ----------
 function openCard(card, preset) {
   let variant = preset || (card.variants.length === 1 ? card.variants[0] : null), qty = 1, val = null, run = 0, form = null, note = null, noteError = null, page = null;
@@ -287,6 +333,7 @@ function binderScreen() {
     h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, usd(psa ? real : worth)), h('span', { class: 'soft' }, psa ? `If graded PSA 10. ${sold} of ${plural(total, 'card')} ${sold === 1 ? 'has' : 'have'} a price with sales behind it${guesses ? `. Not counted: ${usd(guess)} in estimates for ${guesses} more` : ''}` : `${plural(total, 'card')}, ungraded value${missing ? `. ${missing} without a price` : ''}`)),
       (all.length > 0 || editing) && h('button', { 'aria-pressed': String(editing), onclick: () => { editing = !editing; show(); } }, editing ? 'Done' : 'Edit'),
       !editing && h('button', { disabled: !all.length, onclick: async e => { const b = e.target; b.disabled = true; try { await exportExcel(); } catch (x) { fail(x); } b.disabled = false; } }, 'Excel')),
+    all.length > 0 && !editing && h('button', { class: 'wide', onclick: () => updateSheet() }, bulk && !bulk.over ? `Updating values: ${bulk.done} of ${bulk.total}` : 'Update values'),
     h('div', { class: 'toggle', role: 'group', 'aria-label': 'Value to show' }, [['raw', 'Ungraded value'], ['psa', 'PSA 10 value']].map(([v, t]) => h('button', { 'aria-pressed': String(v === worthBy), onclick: () => { worthBy = v; try { localStorage.setItem('card-binder-value', v); } catch {} show(); } }, t))),
     h('input', { id: 'find', type: 'search', value: find, placeholder: 'Find in my binder', 'aria-label': 'Find in my binder', oninput: e => { find = e.target.value; list(); } }),
     h('div', { class: 'row', style: 'margin-top:8px' },

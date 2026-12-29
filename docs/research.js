@@ -87,7 +87,7 @@ async function ask(system, question, schema, searches, on, pages = 0) {
     }
   } catch (e) {
     const t = String(e?.message || '');
-    throw new Error(e?.status === 401 ? 'Claude did not accept your key. Check it under More.'
+    const problem = new Error(e?.status === 401 ? 'Claude did not accept your key. Check it under More.'
       : /credit balance/i.test(t) ? 'Your Claude Console account is out of credit.'
       : /web search is not enabled/i.test(t) ? 'Web search is turned off in your Claude Console settings.'
       : e?.status === 429 ? 'Claude is busy or your limit is reached. Try again later.'
@@ -95,6 +95,7 @@ async function ask(system, question, schema, searches, on, pages = 0) {
       : e?.status ? `Claude could not do the research (error ${e.status}).`
       : navigator.onLine === false ? 'You are offline. Try again when you have a connection.'
       : `The connection to Claude was cut off ${TRIES} times. Keep Card Binder open on screen and try again.`);
+    problem.stop = trouble(e) === 'refused'; throw problem; // the next card would fail the same way
   } finally { lock?.release().catch(() => {}); }
   if (m.stop_reason !== 'end_turn') throw new Error('Claude did not finish the research. Try again.');
   return { content, cost };

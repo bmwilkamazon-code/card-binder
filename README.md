@@ -40,6 +40,7 @@ Checks 60 cards, the four-copy limit, Basic Pokémon, ACE SPEC and Radiant limit
 **Editing:** tap Edit in the binder, or on a card, to change its copies, version or the card itself, or to remove it. Every change can be undone.
 **Variants:** each version of a card has a short note on how to recognise it (`explain` in `docs/variants.js`). Foil patterns that could not be confirmed are named, not described.
 **PSA 10 prices:** Claude reads PriceCharting's own PSA 10 price from the card's page or a search result. The app checks that the page is for that card and version (`pageFits` in `docs/pricing.js`). Prices with PSA 10 sales behind them count towards totals. Others are labelled estimates and kept apart.
+**Updating many values:** Binder > Update values refreshes every ungraded price for free, or has Claude look up PSA 10 prices for the top 10, top 25 or all cards that need one. It shows a rough cost first and can be stopped.
 **While Claude works:** a clock shows the time and the step Claude's reply has reached (`docs/progress.js`), and says so if nothing has arrived for a minute.
 **Loading a spreadsheet:** `docs/sheet.js` reads .xlsx and CSV files on the device. It finds the name, number, set, version, quantity and owned columns itself, leaves out cards marked as not owned, and shows everything for checking before it is added. Rows that do not clearly match one card are never guessed.
 **Chase list:** wanted cards with their price and the deck they are for. Add missing cards, suggested Trainers, or Claude's picks from cards not owned.
