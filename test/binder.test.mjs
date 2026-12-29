@@ -98,3 +98,61 @@ test('real catalogue: search finds the card people mean', () => {
   assert.equal(search(cat, 'zzzz').total, 0);
   const t = performance.now(); search(cat, 'pikachu 58'); assert.ok(performance.now() - t < 150);
 });
+
+const { checkDeck, compareTrade, isLegal, swapIsSound } = await import('../docs/play.js');
+const card = (name, f = () => true) => cat.cards.find(c => c.name === name && f(c));
+test('deck rules catch what the game does not allow', () => {
+  const basic = card('Dreepy', c => c.standard), drak = card('Drakloak', c => c.standard), pult = card('Dragapult ex', c => c.standard), fire = card('Fire Energy'), old = cat.byId.get('base1-4');
+  const deck = cards => checkDeck(cat, { format: 'standard', cards });
+  const ok = deck({ [basic.id]: 4, [drak.id]: 4, [pult.id]: 3, [fire.id]: 49 });
+  assert.deepEqual([ok.total, ok.rules, ok.tips], [60, [], []]);
+  assert.match(deck({ [basic.id]: 5, [fire.id]: 55 }).rules.join(), /No more than 4/);
+  assert.match(deck({ [fire.id]: 60 }).rules.join(), /Basic Pok/);
+  assert.match(deck({ [basic.id]: 4, [old.id]: 1, [fire.id]: 55 }).rules.join(), /Not legal in Standard: Charizard/);
+  assert.match(deck({ [basic.id]: 4, [pult.id]: 1 }).tips.join(), /evolves from Drakloak/);
+  const aces = cat.cards.filter(c => c.rarity === 'ACE SPEC Rare' && c.standard).slice(0, 2);
+  assert.match(deck({ [basic.id]: 4, [aces[0].id]: 1, [aces[1].id]: 1 }).rules.join(), /Only one ACE SPEC/);
+  assert.equal(isLegal(cat, old, 'casual'), true);
+  const d = { format: 'standard', cards: { [basic.id]: 1, [drak.id]: 1, [fire.id]: 58 } }, hilda = card('Hilda', c => c.standard);
+  assert.equal(swapIsSound(cat, d, fire.id, hilda.id), true);
+  for (const [o, i] of [[basic.id, hilda.id], [fire.id, old.id], [fire.id, pult.id + 'x'], ['zz', hilda.id]]) assert.equal(swapIsSound(cat, d, o, i), false);
+});
+test('a trade is compared on facts and never guesses a missing price', () => {
+  const a = cat.byId.get('base1-4'), b = cat.byId.get('swsh3-136'), count = new Map([[a.id, 1]]);
+  const line = (c, usd, qty = 1) => ({ c, variant: c.variants[0], usd, qty });
+  const r = compareTrade(cat, { give: [line(a, 100)], get: [line(b, 30, 2)] }, count, [{ name: 'D', cards: { [b.id]: 1, [a.id]: 1 } }]);
+  assert.deepEqual([r.give, r.get, r.diff, r.even], [100, 60, -40, false]);
+  assert.deepEqual([r.lost[0].id, r.fresh[0].id], [a.id, b.id]);
+  assert.deepEqual(r.sets.map(s => s.after - s.before).sort(), [-1, 1]);
+  assert.equal(r.deckNotes.filter(n => /^D needs/.test(n.text)).length, 2);
+  assert.equal(compareTrade(cat, { give: [line(a, 100)], get: [line(b, 95)] }, count, []).even, true);
+  assert.equal(compareTrade(cat, { give: [line(a, 100)], get: [line(b, null)] }, count, []).unpriced.length, 1);
+});
+test('a finished trade moves the cards, and undo puts them back', async () => {
+  let mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } };
+  const s = await import('../docs/store.js');
+  s.addCopies('base1-4', 'holo', 2); s.setTradeLine('give', 'base1-4', 'holo', 2); s.setTradeLine('get', 'swsh3-136', 'normal', 1);
+  const undo = s.finishTrade(); assert.deepEqual(s.listItems().map(i => [i.card, i.qty]), [['swsh3-136', 1]]); assert.equal(s.getTrade().give.length, 0);
+  undo(); assert.deepEqual(s.listItems().map(i => [i.card, i.qty]), [['base1-4', 2]]); assert.equal(s.getTrade().give.length, 1);
+  s.setTradeLine('give', 'base1-4', 'holo', 3); assert.throws(() => s.finishTrade()); assert.equal(s.listItems()[0].qty, 2);
+  const id = s.newDeck(' Fire ', 'standard'); s.setDeckCard(id, 'base1-4', 1);
+  const file = JSON.parse(JSON.stringify(s.makeBackup())); mem = {}; s.importData(file); s.importData(file);
+  assert.deepEqual(s.listDecks().map(d => [d.name, d.cards]), [['Fire', { 'base1-4': 1 }]]);
+  assert.throws(() => s.importData({ ...file, decks: [{ id: 'x', name: 'x', format: 'standard', cards: { a: -1 } }] }));
+});
+test('deck advice is kept only when the card really says it', async () => {
+  const { readAdvice } = await import('../docs/research.js');
+  const run = s => readAdvice([{ type: 'text', text: JSON.stringify({ swaps: [{ out_id: 'a', in_id: 'b', why: 'w', quote: 'Draw 3 cards.', ...s }], summary: '' }) }], new Set(['a']), new Map([['b', 'Attack Feelin’ Fine [Colorless] : Draw 3 cards.']]));
+  assert.equal(run({}).swaps.length, 1);
+  for (const bad of [{ quote: 'Draw 7 cards.' }, { quote: '' }, { in_id: 'zz' }, { out_id: 'zz' }]) assert.deepEqual([run(bad).swaps.length, run(bad).dropped], [0, 1]);
+});
+test('deck advice accepts cards with no printed text, but not cards that fail to load', async () => {
+  const { deckAdvice } = await import('../docs/research.js'), old = globalThis.fetch;
+  const list = [{ c: { id: 'e1', name: 'Fire Energy' }, qty: 1 }];
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  try {
+    globalThis.fetch = async () => ({ ok: false }); await assert.rejects(deckAdvice({}, list, [], 'Standard'), /could not be loaded/);
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ category: 'Energy', name: 'Fire Energy' }) });
+    await assert.rejects(deckAdvice({}, list, [], 'Standard'), e => !/could not be loaded/.test(e.message));
+  } finally { globalThis.fetch = old; }
+});

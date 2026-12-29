@@ -3,6 +3,7 @@ import { variantLabel } from './variants.js';
 import { workbook } from './xlsx.js';
 import { SOURCES } from './pricing.js';
 import * as store from './store.js';
+import { extras } from './extra.js';
 import { research, settings, saveSettings } from './research.js';
 
 const $ = id => document.getElementById(id), app = $('app'), sheet = $('sheet');
@@ -322,11 +323,13 @@ async function giveFile(blob, ext) {
   return true;
 }
 
-const TABS = { add: ['Add', addScreen], binder: ['Binder', binderScreen], sets: ['Sets', setsScreen], more: ['More', moreScreen] };
+const more = extras({ h, usd, plural, day, link, picture, cardRow, numberText, sheet, toast, fail, openCard, getCat: () => cat, getItems: () => items, reload: () => readItems(),
+  show: only => { if (!only || (only === tab && !sheet.open && !/INPUT|SELECT/.test(document.activeElement?.tagName))) show(); } });
+const TABS = { add: ['Add', addScreen], binder: ['Binder', binderScreen], sets: ['Sets', setsScreen], trade: ['Trade', more.tradeScreen], decks: ['Decks', more.decksScreen], more: ['More', moreScreen] };
 function show() {
   app.replaceChildren(...TABS[tab][1]());
   $('tabs').hidden = false;
-  $('tabs').replaceChildren(...Object.entries(TABS).map(([k, [label]]) => h('button', { 'aria-current': k === tab ? 'page' : null, onclick: () => { if (k === tab) openSet = null; tab = k; show(); scrollTo(0, 0); } }, label)));
+  $('tabs').replaceChildren(...Object.entries(TABS).map(([k, [label]]) => h('button', { 'aria-current': k === tab ? 'page' : null, onclick: () => { if (k === tab) { openSet = null; more.home(); } tab = k; show(); scrollTo(0, 0); } }, label)));
 }
 
 // ---------- Excel: a summary, then one tab per set split into have and don't have ----------

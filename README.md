@@ -1,7 +1,7 @@
 # Card Binder
 
 A phone-friendly Pokémon card collection tracker with its own card database.
-There are no logins. Each person's cards are saved only on their own phone and are never sent anywhere.
+There are no logins. Each person's cards are saved only on their own phone. The only time any of it is sent is when they use Claude: the card being researched, or a deck and up to 60 spare cards when they ask for deck advice.
 
 ## Try it on this PC
 `npm run dev`, then open http://localhost:8787
@@ -25,8 +25,16 @@ The app, not Claude, works out the value: the middle price of up to ten sales fr
 Each person uses their own key. Never put a key in these files. Use one made just for this app, in its own workspace with a low spending limit.
 `docs/anthropic.js` is Anthropic's official JavaScript library, bundled with esbuild (Apache-2.0 licence).
 
+## Trade checker
+Add the cards on each side. It compares ungraded prices, rarity, set completion and the effect on saved decks. If a card has no price it says so instead of guessing.
+"We traded" updates the binder in one step, with an Undo.
+
+## Decks
+Checks 60 cards, the four-copy limit, Basic Pokémon, ACE SPEC and Radiant limits, evolution lines and Standard or Expanded legality (from TCGdex, as of the last catalogue update).
+Claude can suggest swaps from cards already owned. The app drops any suggestion whose quoted card text is not really on the card, or that would break a deck rule. The advice itself is still an opinion.
+
 ## Backups
-More, Save a backup makes a file with every card and price. Clearing the browser's data or losing the phone erases the binder, so keep a recent one.
+More, Save a backup makes a file with every card, deck and price. Clearing the browser's data or losing the phone erases the binder, so keep a recent one.
 To move to a new phone, load the backup there.
 
 ## Prices

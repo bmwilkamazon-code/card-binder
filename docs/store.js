@@ -5,7 +5,7 @@ const NAME = 'card-binder', DAY = 864e5, KEEP = 20, KINDS = ['raw', 'psa10'];
 const keyOf = (card, variant) => `${card} ${variant}`;
 const split = k => { const i = k.indexOf(' '); return { card: k.slice(0, i), variant: k.slice(i + 1) }; };
 
-const read = () => ({ items: {}, prices: {}, looked: {}, notes: {}, backup: null, ...JSON.parse(localStorage.getItem(NAME) || '{}') });
+const read = () => ({ items: {}, prices: {}, looked: {}, notes: {}, trade: { give: [], get: [] }, decks: [], backup: null, ...JSON.parse(localStorage.getItem(NAME) || '{}') });
 /** Re-reads before every change, so two open tabs cannot undo each other. */
 function change(fn) {
   const s = read(), out = fn(s);
@@ -44,6 +44,42 @@ export const addCopies = (card, variant, delta) => change(s => {
   return qty;
 });
 
+// ---------- trade on the table ----------
+export const getTrade = () => read().trade;
+export const clearTrade = () => change(s => { s.trade = { give: [], get: [] }; });
+export const setTradeLine = (side, card, variant, qty) => change(s => {
+  const l = s.trade[side], i = l.findIndex(x => x.card === card && x.variant === variant);
+  if (qty > 0) { if (i < 0) l.push({ card, variant, qty }); else l[i].qty = qty; } else if (i >= 0) l.splice(i, 1);
+});
+/** Move the cards in and out of the binder in one save. Returns a function that undoes it. */
+export function finishTrade() {
+  const move = (s, t, sign) => { for (const [side, dir] of [['give', -sign], ['get', sign]]) for (const x of t[side]) {
+    const k = keyOf(x.card, x.variant), qty = (s.items[k]?.qty || 0) + dir * x.qty;
+    if (qty < 0) throw new Error('Your binder no longer has all of those cards.');
+    if (qty) s.items[k] = { qty, updated: Date.now() }; else delete s.items[k];
+  } };
+  const done = change(s => { const t = s.trade; move(s, t, 1); s.trade = { give: [], get: [] }; return t; });
+  return () => change(s => { move(s, done, -1); s.trade = done; });
+}
+
+// ---------- decks ----------
+export const listDecks = () => read().decks;
+const onDeck = (id, fn) => change(s => { const d = s.decks.find(x => x.id === id); if (!d) throw new Error('That deck is gone.'); fn(d); });
+export const newDeck = (name, format) => change(s => {
+  name = name.trim().slice(0, 40); if (!name) throw new Error('Give the deck a name.');
+  const id = `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`; s.decks.push({ id, name, format, cards: {} }); return id;
+});
+export const setDeckCard = (id, card, qty) => onDeck(id, d => { if (qty > 0) d.cards[card] = Math.min(qty, 60); else delete d.cards[card]; });
+export const setDeckFormat = (id, format) => onDeck(id, d => { d.format = format; delete d.advice; });
+export const saveAdvice = (id, advice) => onDeck(id, d => { d.advice = advice; });
+export const swapCard = (id, swap) => onDeck(id, d => {
+  if (!d.cards[swap.out]) throw new Error('That card is no longer in the deck.');
+  if (!--d.cards[swap.out]) delete d.cards[swap.out];
+  d.cards[swap.in] = (d.cards[swap.in] || 0) + 1; d.advice.swaps = d.advice.swaps.filter(x => x.out !== swap.out || x.in !== swap.in);
+});
+export const deleteDeck = id => change(s => { s.decks = s.decks.filter(d => d.id !== id); });
+export const restoreDeck = deck => change(s => { if (!s.decks.some(d => d.id === deck.id)) s.decks.push(deck); });
+
 /** Saved prices. Once a day the ungraded price is checked against TCGplayer's market price. */
 export async function getPrice(card, variant) {
   const k = keyOf(card, variant), now = view(read(), k);
@@ -80,8 +116,12 @@ export function importData(d) {
   const ok = o => /^[\w.\-!%?]{1,60}$/.test(o?.card) && /^[\w|+.\-]{1,160}$/.test(o.variant);
   if (!d.items.every(i => ok(i) && Number.isInteger(i.qty) && i.qty > 0 && i.qty < 1000)) bad();
   if (!d.prices.every(p => ok(p) && KINDS.includes(p.kind) && SOURCES.includes(p.source) && p.usd > 0 && p.usd < 1e7 && p.checked > 0 && p.checked <= Date.now() + DAY && (p.basis == null || BASES.includes(p.basis)))) bad();
+  const decks = d.decks ?? [];
+  if (!Array.isArray(decks) || !decks.every(x => /^\w{1,40}$/.test(x?.id) && typeof x.name === 'string' && ['standard', 'expanded', 'casual'].includes(x.format) && x.cards && typeof x.cards === 'object'
+    && Object.entries(x.cards).every(([c, q]) => /^[\w.\-!%?]{1,60}$/.test(c) && Number.isInteger(q) && q > 0 && q <= 60))) bad();
   return change(s => {
     let items = 0, prices = 0;
+    for (const x of decks) if (!s.decks.some(y => y.id === x.id)) s.decks.push({ id: x.id, name: x.name.slice(0, 40), format: x.format, cards: x.cards });
     for (const i of d.items) { const k = keyOf(i.card, i.variant); if (!Object.hasOwn(s.items, k)) { s.items[k] = { qty: i.qty, updated: Number(i.updated) || Date.now() }; items++; } }
     for (const p of d.prices) prices += record(s, keyOf(p.card, p.variant), p.kind, { usd: p.usd, source: p.source, at: p.checked, ...(p.basis && { basis: p.basis }) });
     return { items, prices };
@@ -90,7 +130,7 @@ export function importData(d) {
 
 export function makeBackup() {
   const s = read();
-  return { format: 'card-binder-1', made: new Date().toISOString(),
+  return { format: 'card-binder-1', made: new Date().toISOString(), decks: s.decks.map(({ id, name, format, cards }) => ({ id, name, format, cards })),
     items: Object.entries(s.items).map(([k, i]) => ({ ...split(k), ...i })),
     prices: Object.entries(s.prices).flatMap(([k, p]) => KINDS.flatMap(kind => (p[kind] || []).map(e => ({ ...split(k), kind, usd: e.usd, source: e.source, basis: e.basis ?? null, checked: e.at })))) };
 }

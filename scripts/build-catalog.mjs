@@ -48,16 +48,18 @@ console.log(`\nExpected ${expected}, got ${cards.size}`);
 if (cards.size < expected * 0.99) throw new Error('Too many cards missing; keeping the old catalogue.');
 
 const table = () => { const m = new Map(); return { list: m, at: v => (m.has(v) || m.set(v, m.size), m.get(v)) }; };
-const rarities = table(), variants = table();
+const rarities = table(), variants = table(), play = table();
 const rows = [...cards.values()].map(c => {
   const s = physical[setIndex.get(c.set.id)];
   const usual = `https://assets.tcgdex.net/en/${s.serie.id}/${s.id}/${c.localId}`;
   return [c.id, c.localId, c.name, setIndex.get(c.set.id), rarities.at(c.rarity && c.rarity !== 'None' ? c.rarity : ''),
-    !c.image ? 0 : c.image === usual ? 1 : c.image, variantsOf(c).map(v => variants.at(variantKey(v)))];
+    !c.image ? 0 : c.image === usual ? 1 : c.image, variantsOf(c).map(v => variants.at(variantKey(v))),
+    // Gameplay facts, shared by many cards: kind|stage|evolves from|types|legal formats
+    play.at([c.category || '', c.stage || '', c.evolveFrom || '', (c.types || []).join('+'), (c.legal?.standard ? 'S' : '') + (c.legal?.expanded ? 'E' : '')].join('|'))];
 });
 const out = { built: new Date().toISOString().slice(0, 10),
   sets: physical.map(s => [s.id, s.name, s.serie.id, s.serie.name, s.releaseDate || '', s.cardCount?.official ?? 0]),
-  rarities: [...rarities.list.keys()], variants: [...variants.list.keys()], cards: rows };
+  rarities: [...rarities.list.keys()], variants: [...variants.list.keys()], play: [...play.list.keys()], cards: rows };
 await mkdir('data', { recursive: true });
 await writeFile('data/cards-full.json', JSON.stringify([...cards.values()]));
 await writeFile('docs/data/catalog.json', JSON.stringify(out));
