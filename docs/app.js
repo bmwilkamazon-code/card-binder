@@ -3,6 +3,7 @@ import { variantLabel } from './variants.js';
 import { workbook } from './xlsx.js';
 import { SOURCES } from './pricing.js';
 import * as store from './store.js';
+import { raritySymbol } from './rarity.js';
 import { extras } from './extra.js';
 import { research, settings, saveSettings } from './research.js';
 
@@ -165,7 +166,7 @@ function openCard(card, preset) {
     const step = (out, less, more) => h('div', { class: 'step' }, h('button', { 'aria-label': 'One fewer', onclick: less }, '−'), h('output', null, out), h('button', { 'aria-label': 'One more', onclick: more }, '+'));
     sheet.replaceChildren(h('div', { class: 'sheet' },
       h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h2', null, card.name),
-        h('span', { class: 'soft' }, `${card.set.name} · ${numberText(card)}${card.rarity ? ' · ' + card.rarity : ''}`)),
+        h('span', { class: 'soft' }, `${card.set.name} · ${numberText(card)}${card.rarity ? ' · ' : ''}`, raritySymbol(card), card.rarity)),
         h('button', { onclick: () => sheet.close() }, 'Close')),
       picture(card, variant, true),
       /^(holo|reverse)/.test(variant || '') && h('p', { class: 'soft', style: 'text-align:center' }, 'Foil effect is an illustration.'),

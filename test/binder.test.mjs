@@ -168,3 +168,11 @@ test('changing a trade clears its rating', async () => {
   s.setTradeLine('give', 'base1-4', 'holo', 1); s.saveRating({ rating: 'fair' }); assert.equal(s.getTrade().rating.rating, 'fair');
   s.setTradeLine('get', 'swsh3-136', 'normal', 1); assert.equal(s.getTrade().rating, undefined);
 });
+test('rarity symbols follow the era of the card, and unknown ones are left out', async () => {
+  const { marksOf } = await import('../docs/rarity.js'), m = (rarity, id) => marksOf({ rarity, set: { id } }).join();
+  assert.deepEqual([m('Common', 'base1'), m('Uncommon', 'sv01'), m('Rare', 'xy6')], ['circle', 'diamond', 'black']);
+  assert.deepEqual([m('Ultra Rare', 'swsh4'), m('Ultra Rare', 'sv10'), m('Ultra Rare', 'me03')], ['white', 'white,white', 'white,white']);
+  assert.deepEqual([m('Shiny rare', 'sv04.5'), m('Shiny rare', 'sma'), m('Shiny rare', 'swsh4.5sv'), m('RGB Rare', '30th'), m('', 'base1')], ['goldline', 'white', '', '', '']);
+  const none = {}; for (const c of cat.cards) if (c.rarity && c.rarity !== 'None' && !marksOf(c).length) none[c.rarity] = (none[c.rarity] || 0) + 1;
+  console.log('NO SYMBOL', JSON.stringify(none));
+});

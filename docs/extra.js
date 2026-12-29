@@ -3,6 +3,7 @@ import { FORMATS, isLegal, copiesFor, checkDeck, compareTrade, swapIsSound } fro
 import { deckAdvice, rateTrade, RATINGS, settings, saveSettings } from './research.js';
 import { search } from './catalog.js';
 import { variantLabel } from './variants.js';
+import { raritySymbol, marksOf } from './rarity.js';
 import * as store from './store.js';
 
 export function extras({ h, usd, plural, day, link, picture, cardRow, numberText, sheet, toast, fail, show, reload, openCard, getCat, getItems }) {
@@ -48,7 +49,7 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
         const now = t[key].find(x => x.card === c.id && x.variant === v)?.qty || 0;
         store.setTradeLine(key, c.id, v, now + 1); }) }, 'Add card')),
       list.length ? h('ul', { class: 'lines' }, list.map(x => { const own = items.get(`${x.card} ${x.variant}`)?.qty || 0; return h('li', null, picture(x.c, x.variant),
-        h('div', null, h('b', null, x.c.name), h('div', { class: 'soft' }, `${x.c.set.name} · ${numberText(x.c)}`), h('div', { class: 'soft' }, `${variantLabel(x.variant)}${x.c.rarity ? ' · ' + x.c.rarity : ''}`),
+        h('div', null, h('b', null, x.c.name), h('div', { class: 'soft' }, `${x.c.set.name} · ${numberText(x.c)}`), h('div', { class: 'soft' }, `${variantLabel(x.variant)}${x.c.rarity ? ' · ' : ''}`, raritySymbol(x.c), x.c.rarity),
           h('div', null, busy.has(`${x.card} ${x.variant}`) && x.usd == null ? 'Checking price…' : x.usd == null ? h('button', { class: 'link', onclick: () => openCard(x.c, x.variant) }, 'No price. Add or research one') : `${usd(x.usd)} each`, x.psa != null && h('span', { class: 'soft' }, ` · PSA 10 ${usd(x.psa)}`)),
           key === 'give' && x.qty > own && h('div', { class: 'bad' }, own ? `You have ${own} in your binder.` : 'Not in your binder.')),
         step(x.qty, () => set(key, x, x.qty - 1), () => set(key, x, x.qty + 1), x.c.name)); })) : h('p', { class: 'soft' }, empty));
@@ -56,10 +57,11 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
     if (give.length && get.length) {
       const r = compareTrade(cat, { give, get }, counts(), store.listDecks()), short = give.some(x => x.qty > (items.get(`${x.card} ${x.variant}`)?.qty || 0));
       const rar = l => [...l.reduce((m, x) => m.set(x.c.rarity || 'Rarity not listed', (m.get(x.c.rarity || 'Rarity not listed') || 0) + x.qty), new Map())].map(([n, q]) => `${q} ${n}`).join(', ');
+      const symbols = l => [...l.reduce((m, x) => { const k = x.c.rarity + marksOf(x.c); m.set(k, { c: x.c, n: (m.get(k)?.n || 0) + x.qty }); return m; }, new Map()).values()].map(({ c, n }, i) => [i ? ', ' : ' ', `${n} `, raritySymbol(c), c.rarity || 'Rarity not listed']);
       const say = r.unpriced.length ? `The value cannot be compared yet. No price for ${[...new Set(r.unpriced.map(x => x.c.name))].join(', ')}.`
         : r.even ? 'About even on value' : r.diff > 0 ? `You gain ${usd(r.diff)} in value` : `You give up ${usd(-r.diff)} in value`;
       body.push(h('section', { class: 'note' }, h('h2', null, say), h('p', null, `You give ${usd(r.give)}, you get ${usd(r.get)}${r.unpriced.length ? ', not counting cards without a price' : ''}.`), h('p', { class: 'soft' }, 'Ungraded prices. Within 10% counts as even.'),
-        h('h3', null, 'Rarity'), h('p', null, `You give: ${rar(give)}`), h('p', null, `You get: ${rar(get)}`),
+        h('h3', null, 'Rarity'), h('p', null, 'You give:', symbols(give)), h('p', null, 'You get:', symbols(get)),
         h('h3', null, 'Set completion'), r.sets.length ? r.sets.map(s => h('p', { class: s.after < s.before ? 'bad' : null }, `${s.set.name}: ${s.before} to ${s.after} of ${s.of}`)) : h('p', null, 'No change to any set.'),
         r.lost.length > 0 && h('p', { class: 'bad' }, `This is your last copy of ${r.lost.map(c => c.name).join(', ')}.`),
         h('h3', null, 'Your decks'), r.deckNotes.length ? r.deckNotes.map(n => h('p', { class: n.good ? null : 'bad' }, n.text)) : h('p', null, 'No effect on your decks or evolution lines.'),
