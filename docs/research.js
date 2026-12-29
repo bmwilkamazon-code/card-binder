@@ -1,6 +1,6 @@
 // Asks Claude to find real sales of a card on the web, using the person's own Claude key from this phone.
 // Claude reports PriceCharting's own PSA 10 price and any dated sales. This file checks both before anything is saved.
-import { SOURCES, fromSales, likelyPage, pageFits } from './pricing.js';
+import { SOURCES, fromSales, likelyPage, pageFits, cardPage } from './pricing.js';
 
 const KEY = 'card-binder-claude', HOSTS = { 'pricecharting.com': 'PriceCharting', 'psacard.com': 'PSA', 'cardladder.com': 'Card Ladder', 'ebay.com': 'eBay sold listings', 'tcgplayer.com': 'TCGplayer' };
 // Kept apart from the binder so it can never end up in a backup file.
@@ -31,7 +31,7 @@ const sourceOf = u => { const h = hostOf(u); return Object.entries(HOSTS).find((
 const when = d => { const t = /^\d{4}-\d{2}-\d{2}$/.test(d) ? Date.parse(d + 'T12:00:00Z') : NaN; return Number.isNaN(t) ? 0 : t; };
 
 /** Keep only dated sales from a trusted page that the search really returned, and work the values out from those. */
-export function readAnswer(content, now = Date.now(), card = null, label = '') {
+export function readAnswer(content, now = Date.now(), card = null, label = '', page0 = null) {
   const seen = new Set(), text = new Map();
   (function walk(x) { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') { if ((x.type === 'web_search_result' || x.type === 'web_fetch_result') && x.url) seen.add(x.url); if (x.type === 'web_fetch_result' && typeof x.content?.source?.data === 'string') text.set(x.url, x.content.source.data); Object.values(x).forEach(walk); } })(content);
   let a; try { a = JSON.parse(content.filter(b => b.type === 'text').at(-1)?.text); } catch { throw new Error('Claude’s answer could not be read. Try again.'); }
@@ -45,7 +45,7 @@ export function readAnswer(content, now = Date.now(), card = null, label = '') {
   // PriceCharting's own price: from a page Claude was really shown, and on that page if we have its text.
   const g = (a.pricecharting_psa10 || [])[0], n = g?.usd > 0 && g.usd < 1e7 ? g.usd.toFixed(2) : null, page = text.get(g?.url);
   const real = n && sourceOf(g.url) === 'PriceCharting' && seen.has(g.url) && (page == null || page.replace(/,/g, '').includes(n) || page.replace(/,/g, '').includes('$' + +n));
-  const guide = real ? { usd: +n, url: g.url, source: 'PriceCharting', basis: g.shows_sales ? 'guide' : 'estimate', fits: !card || pageFits(g.url, card, label) } : null;
+  const guide = real ? { usd: +n, url: g.url, source: 'PriceCharting', basis: g.shows_sales ? 'guide' : 'estimate', fits: !card || (page0 && cardPage(g.url) === page0) || pageFits(g.url, card, label) } : null;
   return { guide, psa: value(a.psa10_sales), raw: value(a.ungraded_sales), dropped, summary: String(a.summary || '').slice(0, 800) };
 }
 
@@ -101,10 +101,11 @@ async function ask(system, question, schema, searches, on, pages = 0) {
   return { content, cost };
 }
 
-export async function research(card, variantName, on) {
-  const likely = likelyPage(card, variantName);
-  const { content, cost } = await ask(SYSTEM, `Card: ${card.name}\nSet: ${card.set.name} (${card.set.serie}, ${card.set.date})\nNumber: ${card.number}${card.set.official ? ` of ${card.set.official}` : ''}\nRarity: ${card.rarity || 'not known'}\nVariant: ${variantName}\nToday: ${new Date().toDateString()}${likely ? `\nLikely PriceCharting page: ${likely}` : ''}`, SCHEMA, 4, on, 2);
-  return { ...readAnswer(content, Date.now(), card, variantName), cost, at: Date.now() };
+/** `known`: the confirmed PriceCharting page for this card, and the folder its set is kept in, from earlier look-ups. */
+export async function research(card, variantName, on, known = {}) {
+  const likely = known.page || likelyPage(card, variantName, known.folder);
+  const { content, cost } = await ask(SYSTEM, `Card: ${card.name}\nSet: ${card.set.name} (${card.set.serie}, ${card.set.date})\nNumber: ${card.number}${card.set.official ? ` of ${card.set.official}` : ''}\nRarity: ${card.rarity || 'not known'}\nVariant: ${variantName}\nToday: ${new Date().toDateString()}${likely ? `\n${known.page ? 'Confirmed' : 'Likely'} PriceCharting page: ${likely}` : ''}`, SCHEMA, 4, on, 2);
+  return { ...readAnswer(content, Date.now(), card, variantName, known.page), cost, at: Date.now() };
 }
 
 // ---------- deck advice: Claude suggests, the app checks each suggestion against the cards ----------

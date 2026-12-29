@@ -1,12 +1,12 @@
 // Everything a person saves stays in this browser. The only outside request made here is looking up a card's public price.
 import { cleanPlan } from './play.js';
-import { marketPrice, doubts, SOURCES, BASES, SOLD } from './pricing.js';
+import { marketPrice, doubts, SOURCES, BASES, SOLD, cardPage } from './pricing.js';
 
 const NAME = 'card-binder', DAY = 864e5, KEEP = 20, KINDS = ['raw', 'psa10'];
 const keyOf = (card, variant) => `${card} ${variant}`;
 const split = k => { const i = k.indexOf(' '); return { card: k.slice(0, i), variant: k.slice(i + 1) }; };
 
-const read = () => ({ items: {}, prices: {}, looked: {}, notes: {}, trade: { give: [], get: [] }, decks: [], chase: [], backup: null, ...JSON.parse(localStorage.getItem(NAME) || '{}') });
+const read = () => ({ items: {}, prices: {}, looked: {}, notes: {}, pages: {}, trade: { give: [], get: [] }, decks: [], chase: [], backup: null, ...JSON.parse(localStorage.getItem(NAME) || '{}') });
 /** Re-reads before every change, so two open tabs cannot undo each other. */
 function change(fn) {
   const s = read(), out = fn(s);
@@ -194,4 +194,24 @@ export function needPsa(list, now = Date.now()) {
 export function usualCost() {
   const l = Object.values(read().notes).filter(n => 'guide' in n && n.cost > 0).sort((a, b) => b.at - a.at).slice(0, 20);
   return l.length ? l.reduce((s, n) => s + n.cost, 0) / l.length : null;
+}
+
+/** The PriceCharting page confirmed for a card, and where its set is kept, learned from pages already confirmed. */
+export function knownPage(card, variant) {
+  const p = read().pages, set = card.replace(/-[^-]*$/, '-'), near = Object.keys(p).find(k => k.startsWith(set) && !k.slice(set.length).split(' ')[0].includes('-'));
+  return { page: p[keyOf(card, variant)] || null, folder: near ? p[near].split('/')[4] : null };
+}
+export function savePage(card, variant, url) {
+  const page = cardPage(url); if (!page) throw new Error('That is not a PriceCharting card page. Open the card there and copy its address.');
+  change(s => { s.pages[keyOf(card, variant)] = page; }); return page;
+}
+/** Some cards were once listed twice. Copies saved under the version that is gone move to the one that stays. */
+export function mergeVariants(where) {
+  const s = read(), moves = Object.keys(s.items).map(k => [k, where(split(k))]).filter(x => x[1] && x[1] !== x[0]);
+  if (moves.length) change(s => { for (const [from, to] of moves) {
+    if (s.items[to]) s.items[to].qty = Math.min(999, s.items[to].qty + s.items[from].qty); else s.items[to] = s.items[from];
+    for (const [kind, list] of Object.entries(s.prices[from] || {})) for (const e of list) record(s, to, kind, e);
+    delete s.items[from]; delete s.prices[from];
+  } });
+  return moves.length;
 }

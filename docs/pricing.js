@@ -53,10 +53,19 @@ export const BASES = ['sales', 'thin', 'guide', 'estimate', 'unchecked'];
 export const SOLD = ['sales', 'thin', 'guide'];
 
 const words = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9]+/).filter(Boolean).map(w => w.replace(/^0+(?=\d)/, ''));
+/** A card made in one version only: its page need not name the pattern. */
+const only = card => card.variants?.length === 1;
+/** A tidy PriceCharting card page address, or null if it is not one. */
+export function cardPage(url) {
+  try { const u = new URL(String(url).trim()); return /^(www\.)?pricecharting\.com$/.test(u.hostname) && /^\/game\/[^/]+\/[^/]+\/?$/.test(u.pathname) ? `https://www.pricecharting.com${u.pathname.replace(/\/$/, '')}` : null; } catch { return null; }
+}
 /** Where PriceCharting most likely keeps this card, or null for special patterns, whose addresses vary. */
-export function likelyPage(card, label) {
-  const l = words(label).join(' '); if (!/^(regular|holo|holo unlimited|reverse holo)$/.test(l)) return null;
-  return `https://www.pricecharting.com/game/pokemon-${words(card.set.name).join('-')}/${[...words(card.name), ...(l === 'reverse holo' ? ['reverse', 'holo'] : []), ...words(card.number)].join('-')}`;
+export function likelyPage(card, label, folder) {
+  const l = words(label).join(' '), ball = /(poke|master) ball/.exec(l)?.[0]; if (!only(card) && !ball && !/^(regular|holo|holo unlimited|reverse holo)$/.test(l)) return null;
+  // Trainer Gallery, Shiny Vault and similar cards are kept with the main set, and promos together.
+  const name = card.set.name.replace(/ (Trainer Gallery|Galarian Gallery|Shiny Vault|Unown Collection)$/i, '').replace(/^Celebrations Classic Collection$/, 'Celebrations').replace(/^151$/, 'Scarlet & Violet 151');
+  const set = /black star promos/i.test(name) ? 'promo' : name.split('&').map(x => words(x).join('-')).join('-&-');
+  return `https://www.pricecharting.com/game/${folder || `pokemon-${set}`}/${[...words(card.name), ...(ball && !only(card) ? ball.split(' ') : l === 'reverse holo' ? ['reverse', 'holo'] : []), ...words(card.number)].join('-')}`;
 }
 /** Is this PriceCharting page about exactly this card, set and version? */
 export function pageFits(url, card, label) {
@@ -66,7 +75,7 @@ export function pageFits(url, card, label) {
   if (!number.every(w => p.includes(w)) || !name.every(w => p.includes(w))) return false;
   const left = p.filter(w => !name.includes(w) && !number.includes(w)), plain = ['holo', 'holofoil', 'regular', 'unlimited', 'pattern', 'stamp'];
   if (!left.every(w => l.includes(w) || plain.includes(w))) return false;
-  const need = l.filter(w => !plain.includes(w)), special = need.filter(w => w !== 'reverse');
+  const need = only(card) ? [] : l.filter(w => !plain.includes(w)), special = need.filter(w => w !== 'reverse');
   return special.length ? special.some(w => left.includes(w)) : !need.length || left.includes('reverse');
 }
 

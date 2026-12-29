@@ -301,7 +301,7 @@ test('only a busy or cut-off reply is tried again', async () => {
 test('PriceCharting prices are taken only from the right page', async () => {
   const { pageFits, likelyPage } = await import('../docs/pricing.js'), { readAnswer } = await import('../docs/research.js');
   const P = 'https://www.pricecharting.com/game/', vic = { name: 'Victini', number: '172', set: { name: 'White Flare' } }, ded = { name: 'Dedenne ex', number: '093', set: { name: 'Paldea Evolved' } };
-  assert.equal(likelyPage(vic, 'Holo'), P + 'pokemon-white-flare/victini-172'); assert.equal(likelyPage(ded, 'Holo'), P + 'pokemon-paldea-evolved/dedenne-ex-93'); assert.equal(likelyPage(vic, 'Reverse holo, Master Ball pattern'), null);
+  assert.equal(likelyPage(vic, 'Holo'), P + 'pokemon-white-flare/victini-172'); assert.equal(likelyPage(ded, 'Holo'), P + 'pokemon-paldea-evolved/dedenne-ex-93'); assert.equal(likelyPage(vic, 'Reverse holo, Master Ball pattern'), P + 'pokemon-white-flare/victini-master-ball-172'); assert.equal(likelyPage(vic, 'Holo, Cosmos'), null);
   assert.ok(pageFits(P + 'pokemon-white-flare/victini-172', vic, 'Holo')); assert.ok(pageFits(P + 'pokemon-paldea-evolved/dedenne-ex-holo-93', ded, 'Holo'));
   for (const u of ['pokemon-paldea-evolved/dedenne-ex-prize-pack-93', 'pokemon-perfect-order/dedenne-93', 'pokemon-japanese-paldea-evolved/dedenne-ex-93', 'pokemon-paldea-evolved/dedenne-ex-94']) assert.ok(!pageFits(P + u, ded, 'Holo'), u);
   const v = { name: 'Victini', number: '012', set: { name: 'Black Bolt' } }, b = P + 'pokemon-black-bolt/victini-';
@@ -317,4 +317,29 @@ test('a bulk update picks only cards that need a PSA 10 price', async () => {
   store.saveNote('t-done', 'holo', { at: now, cost: 0.2, guide: null }); store.saveNote('t-older-app', 'holo', { at: now, cost: 0.9 });
   const got = store.needPsa([i('t-none', { raw_usd: 1 }), i('t-fresh', { psa_usd: 5, psa_at: now }), i('t-stale', { psa_usd: 5, psa_at: old, raw_usd: 9 }), i('t-done'), i('t-older-app', { raw_usd: 5 })]);
   assert.deepEqual(got.map(x => x.card), ['t-stale', 't-older-app', 't-none']); assert.equal(store.usualCost(), 0.2);
+});
+test('gallery cards and one-version cards are looked for where PriceCharting keeps them', async () => {
+  const { pageFits, likelyPage, cardPage } = await import('../docs/pricing.js'), P = 'https://www.pricecharting.com/game/', page = P + 'pokemon-astral-radiance/shadow-rider-calyrex-vmax-tg30';
+  const cal = { name: 'Shadow Rider Calyrex VMAX', number: 'TG30', set: { name: 'Astral Radiance Trainer Gallery' }, variants: ['holo||gold'] };
+  assert.equal(likelyPage(cal, 'Holo, Gold'), page); assert.ok(pageFits(page, cal, 'Holo, Gold')); assert.ok(!pageFits(page, { ...cal, variants: ['holo', 'holo||gold'] }, 'Holo, Gold'));
+  assert.equal(likelyPage({ name: 'Charizard ex', number: '199', set: { name: '151' }, variants: ['holo'] }, 'Holo'), P + 'pokemon-scarlet-&-violet-151/charizard-ex-199');
+  assert.equal(likelyPage({ name: 'Exeggcute', number: '001', set: { name: 'Prismatic Evolutions' }, variants: ['normal', 'x'] }, 'Reverse holo, Poké Ball pattern'), P + 'pokemon-prismatic-evolutions/exeggcute-poke-ball-1');
+  assert.equal(cardPage(page + '?q=1#x'), page); assert.equal(cardPage('https://pricecharting.com.evil.test/game/a/b'), null); assert.equal(cardPage('javascript:alert(1)'), null);
+});
+test('a confirmed page is remembered for the card and its set, and doubled cards are merged', async () => {
+  const store = await import('../docs/store.js'), u = 'https://www.pricecharting.com/game/pokemon-astral-radiance/a-1';
+  store.savePage('swsh10-001', 'holo', u); assert.deepEqual(store.knownPage('swsh10-001', 'holo'), { page: u, folder: 'pokemon-astral-radiance' });
+  assert.deepEqual(store.knownPage('swsh10-002', 'holo'), { page: null, folder: 'pokemon-astral-radiance' }); assert.equal(store.knownPage('swsh10tg-TG30', 'holo').folder, null);
+  assert.throws(() => store.savePage('swsh10-001', 'holo', 'https://example.com/game/a/b'));
+  store.addCopies('swsh10tg-TG30', 'holo||gold', 2); store.addCopies('swsh10tg-TG30', 'holo', 1);
+  assert.equal(store.mergeVariants(i => i.variant === 'holo||gold' ? `${i.card} holo` : null), 1);
+  assert.equal(store.listItems().find(i => i.card === 'swsh10tg-TG30').qty, 3); store.addCopies('swsh10tg-TG30', 'holo', -3);
+});
+test('search forgives typing mistakes and every picture belongs to a real version', async () => {
+  const { prepare, search } = await import('../docs/catalog.js'), { readFileSync } = await import('node:fs');
+  const cat = prepare(JSON.parse(readFileSync(new URL('../docs/data/catalog.json', import.meta.url), 'utf8'))), first = q => search(cat, q).hits[0]?.id;
+  for (const [q, id] of [['calyrex 30', 'swsh10tg-TG30'], ['shadow rider calirex vmax tg30/tg30', 'swsh10tg-TG30'], ['charzard 4/102', 'base1-4'], ['exeggcute master ball', 'sv08.5-001'], ['dedene ex 93', 'sv02-093']]) assert.equal(first(q), id, q);
+  assert.ok(search(cat, 'charizard 4/999').close); assert.equal(search(cat, 'zzzzqq').total, 0); assert.equal(search(cat, 'charizard 4/999', Infinity).total, 0); assert.ok(search(cat, 'charzi').total);
+  assert.ok(cat.cards.every(c => !c.pics || c.pics.length === c.variants.length)); assert.ok(cat.cards.filter(c => !c.img && !c.pics).length < 350);
+  const zard = cat.byId.get('base1-4'); zard.pics.forEach((p, i) => p === 106999 && assert.match(zard.variants[i], /1st-edition/));
 });

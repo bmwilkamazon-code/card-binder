@@ -39,6 +39,9 @@ Checks 60 cards, the four-copy limit, Basic Pokémon, ACE SPEC and Radiant limit
 **Trainers:** Items, Supporters, Stadiums and Tools are matched to the deck from their printed text (`docs/trainers.js`), owned or not. Cards that depend on something the deck lacks, or that the card database cannot confirm (such as Tera or Ancient), are left out.
 **Editing:** tap Edit in the binder, or on a card, to change its copies, version or the card itself, or to remove it. Every change can be undone.
 **Variants:** each version of a card has a short note on how to recognise it (`explain` in `docs/variants.js`). Foil patterns that could not be confirmed are named, not described.
+**Pictures:** a version with its own TCGplayer picture shows that picture. Otherwise the card's regular picture is shown, any shine is drawn on, and the app says so. Pictures load from TCGdex, pokemontcg.io and TCGplayer.
+**Search:** every typed word must fit the card's name, number, set, set code, rarity or version. Misspelt words are corrected, and if nothing fits, the closest cards are shown and labelled as such.
+**The right PriceCharting page:** a page confirmed once is remembered on the device and read first next time. A person can also paste the right page on a card.
 **PSA 10 prices:** Claude reads PriceCharting's own PSA 10 price from the card's page or a search result. The app checks that the page is for that card and version (`pageFits` in `docs/pricing.js`). Prices with PSA 10 sales behind them count towards totals. Others are labelled estimates and kept apart.
 **Updating many values:** Binder > Update values refreshes every ungraded price for free, or has Claude look up PSA 10 prices for the top 10, top 25 or all cards that need one. It shows a rough cost first and can be stopped.
 **While Claude works:** a clock shows the time and the step Claude's reply has reached (`docs/progress.js`), and says so if nothing has arrived for a minute.
@@ -60,6 +63,7 @@ Each price keeps its source and date, and the last 20 are kept as history.
 
 ## Update the card database
 `npm run catalog` downloads the newest sets from TCGdex (about 20 seconds), then commit and push.
+It also looks up TCGplayer product numbers for new cards (kept in `data/products.json`; a first full run takes several minutes) and fills missing pictures from the open pokemon-tcg-data list, only where set, number and name agree.
 Cards missing from TCGdex go in `scripts/extra-cards.json`.
 
 `npm test` runs the checks.

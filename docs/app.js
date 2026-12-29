@@ -48,13 +48,25 @@ function toast(text, label, action) {
 }
 const fail = e => toast(e.message);
 
-function picture(card, variant, big) {
-  const [type, , foil] = (variant || '').split('|');
-  const cls = 'pic' + (type === 'reverse' || type === 'holo' ? ` foil ${type}` : '') + (/ball/.test(foil || '') ? ' ball' : '') + (foil === 'masterball' ? ' master' : '');
-  const none = () => h('span', { class: 'none' }, 'No picture');
-  return h('span', { class: cls }, card.img
-    ? h('img', { src: `${card.img}/${big ? 'high' : 'low'}.webp`, alt: big ? `${card.name}, ${card.set.name} ${numberText(card)}` : '', loading: big ? null : 'lazy',
-        onerror: e => e.target.replaceWith(none()) }) : none());
+/** Pictures to try, best first. `exact` means it shows this very version, not just the card. */
+function pictures(card, variant, big) {
+  const id = card.pics?.[Math.max(0, card.variants.indexOf(variant))], out = [], plain = !variant || /^(normal|holo)$/.test(variant) || card.variants.length === 1;
+  if (id) for (const _ of [1, 2]) out.push({ exact: true, src: `https://tcgplayer-cdn.tcgplayer.com/product/${id}${big ? '_in_1000x1000' : '_200w'}.jpg` });
+  if (card.img) out.push({ exact: plain, src: /pokemontcg/.test(card.img) ? `${card.img}${big ? '_hires' : ''}.png` : `${card.img}/${big ? 'high' : 'low'}.webp` });
+  else { const any = card.pics?.find(Boolean); if (any && any !== id) out.push({ exact: false, src: `https://tcgplayer-cdn.tcgplayer.com/product/${any}${big ? '_in_1000x1000' : '_200w'}.jpg` }); }
+  return out;
+}
+function picture(card, variant, big, tell) {
+  const [type, , foil] = (variant || '').split('|'), list = pictures(card, variant, big), box = h('span', { class: 'pic' });
+  const next = again => {
+    const p = list.shift(); if (!p) { box.className = 'pic'; box.replaceChildren(h('span', { class: 'none' }, 'No picture')); return tell?.(null); }
+    // The shine is drawn on only when the picture is not of this version.
+    box.className = 'pic' + (!p.exact && (type === 'reverse' || type === 'holo') ? ` foil ${type}` : '') + (!p.exact && /ball/.test(foil || '') ? ' ball' : '') + (!p.exact && foil === 'masterball' ? ' master' : '');
+    const put = () => box.replaceChildren(h('img', { src: p.src, alt: big ? `${card.name}, ${card.set.name} ${numberText(card)}` : '', loading: big ? null : 'lazy', referrerpolicy: 'no-referrer', onerror: () => next(p.src === list[0]?.src) }));
+    if (again) setTimeout(put, 700); else put();
+    tell?.(p.exact);
+  };
+  next(); return box;
 }
 
 // ---------- research by Claude ----------
@@ -63,7 +75,8 @@ const working = new Map(), MONTH = 30 * DAY;
 function investigate(card, variant) {
   const k = keyOf(card.id, variant);
   if (!working.has(k)) working.set(k, (async () => {
-    const r = await track(k, `Claude is researching ${card.name}`, `Research on ${card.name}`, on => research(card, variantLabel(variant), on)), held = [];
+    const r = await track(k, `Claude is researching ${card.name}`, `Research on ${card.name}`, on => research(card, variantLabel(variant), on, store.knownPage(card.id, variant))), held = [];
+    if (r.guide?.fits) try { store.savePage(card.id, variant, r.guide.url); } catch { /* an odd address is just not remembered */ }
     // PriceCharting's own price comes first. Sales are the fallback when it has none behind it.
     const best = r.guide?.fits && r.guide.basis === 'guide' ? r.guide : r.psa || r.guide;
     for (const [kind, p] of [['psa10', best], ['raw', r.raw]]) {
@@ -128,7 +141,7 @@ function updateSheet(onlyIfOpen) {
 
 // ---------- card sheet: picture, variant, values, confirm ----------
 function openCard(card, preset) {
-  let variant = preset || (card.variants.length === 1 ? card.variants[0] : null), qty = 1, val = null, run = 0, form = null, note = null, noteError = null, page = null;
+  let variant = preset || (card.variants.length === 1 ? card.variants[0] : null), qty = 1, val = null, run = 0, form = null, note = null, noteError = null, page = null, pageUrl = null, pageError = null;
   // Prices and research arrive late. They may only redraw this card while it is still the one on screen.
   const onScreen = () => sheet.open && !!page && sheet.firstChild === page;
   const owned = v => items.get(keyOf(card.id, v))?.qty || 0;
@@ -139,7 +152,7 @@ function openCard(card, preset) {
   }
   async function load() {
     const mine = ++run;
-    val = null; form = null; noteError = null; note = store.getNote(card.id, variant); draw();
+    val = null; form = null; noteError = null; pageUrl = null; pageError = null; note = store.getNote(card.id, variant); draw();
     try { const p = await store.getPrice(card.id, variant); if (mine === run) { got(p); if (onScreen()) draw(); } }
     catch (e) { if (mine === run) { val = { error: e.message }; if (onScreen()) draw(); } }
   }
@@ -197,7 +210,17 @@ function openCard(card, preset) {
       val && !val.error && h('button', { class: 'link', onclick: () => { form = { kind, usd: '', source: 'PriceCharting', basis: '' }; draw(); $('usd').focus(); } }, usdValue == null ? 'Add price' : 'Update'));
     return [h('div', { class: 'vals' }, box('raw', 'Pack-fresh, ungraded', val?.raw_usd, val?.raw_source, val?.raw_at), box('psa10', 'Graded PSA 10', val?.psa_usd ?? val?.est_usd, val?.psa_source ?? val?.est_source, val?.psa_at ?? val?.est_at, val?.psa_basis ?? val?.est_basis)),
       val?.error && h('p', { class: 'bad' }, val.error), form && priceForm(), findings(),
-      h('p', null, 'Check on ', link(priceChartingUrl(card, variant), 'PriceCharting'), ' or ', link(officialUrl(card), 'Pokemon.com'))];
+      h('p', null, 'Check on ', link(store.knownPage(card.id, variant).page || priceChartingUrl(card, variant), 'PriceCharting'), ' or ', link(officialUrl(card), 'Pokemon.com')), pageForm()];
+  }
+
+  /** The person can point to the right PriceCharting page. It is remembered and read first from then on. */
+  function pageForm() {
+    if (pageUrl == null) return h('button', { class: 'link', onclick: () => { pageUrl = ''; draw(); $('pcpage').focus(); } }, 'Set the right PriceCharting page');
+    return h('form', { class: 'entry', onsubmit: e => { e.preventDefault(); try { store.savePage(card.id, variant, pageUrl); pageUrl = null; pageError = null; if (settings().key) return look(); toast('Page saved.'); } catch (x) { pageError = x.message; } draw(); } },
+      h('label', { for: 'pcpage' }, 'Paste the address of this card’s page on PriceCharting'),
+      h('input', { id: 'pcpage', type: 'url', inputmode: 'url', autocomplete: 'off', placeholder: 'https://www.pricecharting.com/game/…', value: pageUrl, oninput: e => { pageUrl = e.target.value; } }),
+      pageError && h('p', { class: 'bad', role: 'alert' }, pageError),
+      h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { pageUrl = null; pageError = null; draw(); } }, 'Cancel'), h('button', { class: 'go grow' }, settings().key ? 'Save and research' : 'Save page')));
   }
 
   function priceForm() {
@@ -217,12 +240,12 @@ function openCard(card, preset) {
   function draw() {
     const top = sheet.scrollTop, have = variant ? owned(variant) : 0;
     const step = (out, less, more) => h('div', { class: 'step' }, h('button', { 'aria-label': 'One fewer', onclick: less }, '−'), h('output', null, out), h('button', { 'aria-label': 'One more', onclick: more }, '+'));
+    const said = h('p', { class: 'soft said' });
     sheet.replaceChildren(page = h('div', { class: 'sheet' },
       h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h2', null, card.name),
         h('span', { class: 'soft' }, `${card.set.name} · ${numberText(card)}${card.rarity ? ' · ' : ''}`, raritySymbol(card), card.rarity)),
         h('button', { onclick: () => sheet.close() }, 'Close')),
-      picture(card, variant, true),
-      /^(holo|reverse)/.test(variant || '') && h('p', { class: 'soft', style: 'text-align:center' }, 'Foil effect is an illustration.'),
+      picture(card, variant, true, exact => { said.textContent = exact === null ? '' : exact ? (/\|/.test(variant || '') && card.variants.length > 1 ? `This is the ${variantLabel(variant)} version.` : '') : `This is the regular picture. There is none of the ${variantLabel(variant)} version, so any shine is drawn on.`; }), said,
       !preset && h('strong', null, card.variants.length > 1 ? 'Which one do you have?' : 'Variant'),
       preset ? h('div', { class: 'row' }, h('strong', { class: 'grow' }, variantLabel(variant)), have > 0 && h('button', { onclick: () => editCard({ card: card.id, variant }) }, 'Edit')) : h('div', { class: 'chips explain' }, card.variants.map(v =>
         h('button', { 'aria-pressed': String(v === variant), onclick: () => choose(v) }, h('b', null, variantLabel(v) + (owned(v) ? ` (have ${owned(v)})` : '')), h('span', null, explain(v, card.variants))))),
@@ -298,12 +321,12 @@ function cardRow(c, variant, right, click) {
 function addScreen() {
   const out = h('div', { class: 'body' });
   const results = () => {
-    const { hits, total } = search(cat, query);
+    const { hits, total, close } = search(cat, query);
     const have = new Map(); for (const i of items.values()) have.set(i.card, (have.get(i.card) || 0) + i.qty);
     out.replaceChildren(...!query.trim()
       ? [h('p', { class: 'empty' }, 'Type a name, a number, or both. Try “charizard 4/102”. The number is at the bottom of the card.'), installCard() || '']
-      : !total ? [h('p', { class: 'empty' }, 'No card matches. Try just the name, or just the number.')]
-      : [h('p', { class: 'soft' }, total > hits.length ? `Showing ${hits.length} of ${total.toLocaleString()}. Add the card number to narrow it down.` : plural(total, 'match').replace('matchs', 'matches')),
+      : !total ? [h('p', { class: 'empty' }, 'No card matches. Check the spelling, or try just the name or just the number.')]
+      : [h('p', { class: 'soft' }, close ? 'Nothing matches all of that. These are the closest cards.' : total > hits.length ? `Showing ${hits.length} of ${total.toLocaleString()}. Add the card number to narrow it down.` : plural(total, 'match').replace('matchs', 'matches')),
          h('ul', { class: 'list' }, hits.map(c => cardRow(c, null, have.get(c.id) ? `Have ${have.get(c.id)}` : '', () => openCard(c))))]);
   };
   results();
@@ -434,7 +457,9 @@ function reviewScreen() {
       } catch (e) { fail(e); } } }, !fresh && !(L.replace && differ.length) ? 'Nothing new to add' : fresh ? `Add ${plural(fresh, 'different card')} to my binder` : 'Update my binder'))];
 }
 
-const readItems = () => { items = new Map(store.listItems().map(i => [keyOf(i.card, i.variant), i])); };
+const readItems = () => {
+  store.mergeVariants(({ card, variant }) => { const c = cat.byId.get(card); return variant === 'holo||gold' && c && !c.variants.includes(variant) && c.variants.includes('holo') ? keyOf(card, 'holo') : null; });
+  items = new Map(store.listItems().map(i => [keyOf(i.card, i.variant), i])); };
 async function importFile(file) {
   if (!file) return;
   try {
