@@ -20,8 +20,8 @@ It opens without a connection too, but prices need the internet.
 It is not part of the website, so other people do not see it.
 
 ## Research by Claude
-Under More, paste a key from the Claude Console. When you enter a card, Claude searches the web for completed sales and lists each one with its price, date and page.
-The app, not Claude, works out the value: the middle price of up to ten sales from the past year. A sale counts only if it is dated, comes from PriceCharting, PSA, Card Ladder, eBay or TCGplayer, and the search really returned that page. With no confirmed sale there is no value.
+Under More, paste a key from the Claude Console. When you enter a card, Claude looks up PriceCharting's PSA 10 price and any dated sales, and lists each sale with its price, date and page.
+If PriceCharting has no price with sales behind it, the app works out a value from dated sales: the middle price of up to ten sales from the past year. A sale counts only if it is dated, comes from PriceCharting, PSA, Card Ladder, eBay or TCGplayer, and the search really returned that page.
 Each person uses their own key. Never put a key in these files. Use one made just for this app, in its own workspace with a low spending limit.
 `docs/anthropic.js` is Anthropic's official JavaScript library, bundled with esbuild (Apache-2.0 licence).
 
@@ -55,7 +55,7 @@ Each price keeps its source and date, and the last 20 are kept as history.
 - Ungraded: TCGplayer's market price, checked once a day. You can also enter one by hand.
 - PSA 10: tap "PriceCharting" on a card to look it up, then "Add price".
 - A price that looks wrong (PSA 10 below ungraded, or far from the last one) is questioned before it is saved.
-- PSA 10 values come only from real sales and say whether there were 3 or more, or only 1 or 2. Guide estimates are not shown or counted.
+- Every PSA 10 price says what it is based on. Estimates with no sales seen are shown but not counted in totals.
 
 ## Update the card database
 `npm run catalog` downloads the newest sets from TCGdex (about 20 seconds), then commit and push.
