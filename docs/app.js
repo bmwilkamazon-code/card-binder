@@ -11,7 +11,7 @@ import { research, settings, saveSettings } from './research.js';
 const $ = id => document.getElementById(id), app = $('app'), sheet = $('sheet');
 const DAY = 864e5;
 const BASES = { sales: '3 or more sales', thin: 'Only 1 or 2 sales' };
-let cat, items = new Map(), tab = 'add', query = '', filter = 'all', sort = 'recent', find = '', openSet = null, setQuery = '', editing = false;
+let cat, items = new Map(), tab = 'add', query = '', filter = 'all', sort = 'recent', find = '', openSet = null, setQuery = '', editing = false, worthBy = localStorage.getItem('card-binder-value') === 'psa' ? 'psa' : 'raw';
 
 /** Build an element. Text is always inserted as text, never as markup. */
 function h(tag, props, ...kids) {
@@ -79,7 +79,9 @@ function investigate(card, variant) {
 
 // ---------- card sheet: picture, variant, values, confirm ----------
 function openCard(card, preset) {
-  let variant = preset || (card.variants.length === 1 ? card.variants[0] : null), qty = 1, val = null, run = 0, form = null, note = null, noteError = null;
+  let variant = preset || (card.variants.length === 1 ? card.variants[0] : null), qty = 1, val = null, run = 0, form = null, note = null, noteError = null, page = null;
+  // Prices and research arrive late. They may only redraw this card while it is still the one on screen.
+  const onScreen = () => sheet.open && !!page && sheet.firstChild === page;
   const owned = v => items.get(keyOf(card.id, v))?.qty || 0;
 
   function got(p) {
@@ -89,14 +91,15 @@ function openCard(card, preset) {
   async function load() {
     const mine = ++run;
     val = null; form = null; noteError = null; note = store.getNote(card.id, variant); draw();
-    try { const p = await store.getPrice(card.id, variant); if (mine === run) { got(p); draw(); } }
-    catch (e) { if (mine === run) { val = { error: e.message }; draw(); } }
+    try { const p = await store.getPrice(card.id, variant); if (mine === run) { got(p); if (onScreen()) draw(); } }
+    catch (e) { if (mine === run) { val = { error: e.message }; if (onScreen()) draw(); } }
   }
   async function look() {
     const mine = run, v = variant;
     noteError = null; const job = investigate(card, v); draw();
-    try { const n = await job; if (mine === run && sheet.open) { note = n; got(await store.getPrice(card.id, v)); } } catch (e) { noteError = e.message; }
-    if (mine === run && sheet.open) draw();
+    try { const n = await job; if (mine === run && onScreen()) { note = n; got(await store.getPrice(card.id, v)); } } catch (e) { noteError = e.message; }
+    if (mine === run && onScreen()) draw();
+    if (tab === 'binder' && !sheet.open && !/INPUT|SELECT/.test(document.activeElement?.tagName)) { const y = scrollY; show(); scrollTo(0, y); }
   }
   function findings() {
     const { key } = settings();
@@ -125,7 +128,7 @@ function openCard(card, preset) {
     variant = v; const mine = run + 1;
     load().then(() => { // research what was just entered, unless there is a recent answer
       const s = settings(), fresh = t => t > Date.now() - MONTH;
-      if (mine === run && sheet.open && s.key && s.auto && !fresh(note?.at) && !(val?.psa_basis === 'sales' && fresh(val.psa_at))) look();
+      if (mine === run && onScreen() && s.key && s.auto && !fresh(note?.at) && !(val?.psa_basis === 'sales' && fresh(val.psa_at))) look();
     });
   }
 
@@ -165,7 +168,7 @@ function openCard(card, preset) {
   function draw() {
     const top = sheet.scrollTop, have = variant ? owned(variant) : 0;
     const step = (out, less, more) => h('div', { class: 'step' }, h('button', { 'aria-label': 'One fewer', onclick: less }, '−'), h('output', null, out), h('button', { 'aria-label': 'One more', onclick: more }, '+'));
-    sheet.replaceChildren(h('div', { class: 'sheet' },
+    sheet.replaceChildren(page = h('div', { class: 'sheet' },
       h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h2', null, card.name),
         h('span', { class: 'soft' }, `${card.set.name} · ${numberText(card)}${card.rarity ? ' · ' : ''}`, raritySymbol(card), card.rarity)),
         h('button', { onclick: () => sheet.close() }, 'Close')),
@@ -262,28 +265,29 @@ function addScreen() {
 function binderScreen() {
   const all = owned(), total = all.reduce((s, i) => s + i.qty, 0), worth = all.reduce((s, i) => s + (i.raw_usd || 0) * i.qty, 0);
   const real = all.reduce((s, i) => s + ((i.psa_usd || 0) * i.qty), 0);
-  const missing = all.filter(i => i.raw_usd == null).length, out = h('div', { class: 'body' });
+  const psa = worthBy === 'psa', sold = all.reduce((s, i) => s + (i.psa_usd != null ? i.qty : 0), 0), missing = all.filter(i => i.raw_usd == null).length, out = h('div', { class: 'body' });
   const list = () => {
     const f = find.trim() && new Set(search(cat, find, Infinity).hits.map(c => c.id));
     const shown = all.filter(i => (filter === 'dupes' ? i.qty > 1 : filter === 'top' ? i.psa_usd != null : true) && (!f || f.has(i.card)));
-    shown.sort({ recent: (a, b) => b.updated - a.updated, value: (a, b) => (b.raw_usd || 0) - (a.raw_usd || 0), psa: (a, b) => (b.psa_usd || 0) - (a.psa_usd || 0),
+    shown.sort({ recent: (a, b) => b.updated - a.updated, value: (a, b) => psa ? (b.psa_usd || 0) - (a.psa_usd || 0) : (b.raw_usd || 0) - (a.raw_usd || 0), psa: (a, b) => (b.psa_usd || 0) - (a.psa_usd || 0),
       name: (a, b) => a.c.name.localeCompare(b.c.name), set: (a, b) => a.c.set.i - b.c.set.i || a.c.set.cards.indexOf(a.c) - b.c.set.cards.indexOf(b.c) }[filter === 'top' ? 'psa' : sort]);
     if (filter === 'top') shown.splice(10);
     out.replaceChildren(editing && shown.length ? h('ul', { class: 'lines chase' }, shown.map(editRow)) : shown.length
-      ? h('ul', { class: 'list' }, shown.map(i => cardRow(i.c, i.variant, [h('b', null, usd(i.raw_usd)), i.psa_usd != null && h('span', { class: 'soft' }, `PSA 10 ${usd(i.psa_usd)}`, h('br')),
+      ? h('ul', { class: 'list' }, shown.map(i => cardRow(i.c, i.variant, [psa || filter === 'top' ? [h('b', null, usd(i.psa_usd)), h('span', { class: 'soft' }, i.psa_usd != null ? 'PSA 10' : 'No PSA 10 sale', h('br'))] : [h('b', null, usd(i.raw_usd)), h('span', { class: 'soft' }, 'Ungraded', h('br'))],
           h('span', { class: 'soft' }, filter === 'dupes' ? `${i.qty - 1} to trade` : `× ${i.qty}`)], () => openCard(i.c, i.variant))))
       : h('p', { class: 'empty' }, !all.length ? 'Your binder is empty. Add your first card.' : filter === 'dupes' && !f ? 'No duplicates yet. Extra copies of the same card and variant show up here.' : 'Nothing matches.'));
   };
   list();
   const pick = (value, set, opts, label) => h('select', { 'aria-label': label, onchange: e => { set(e.target.value); list(); } }, opts.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
   return [h('header', { class: 'top' },
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, usd(worth)), h('span', { class: 'soft' }, `${plural(total, 'card')}, ungraded value${missing ? `. ${missing} without a price` : ''}`), real > 0 && h('span', { class: 'soft' }, h('br'), `${usd(real)} if PSA 10, from real sales only`)),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', null, usd(psa ? real : worth)), h('span', { class: 'soft' }, psa ? `If graded PSA 10. ${sold} of ${plural(total, 'card')} ${sold === 1 ? 'has' : 'have'} a confirmed sale` : `${plural(total, 'card')}, ungraded value${missing ? `. ${missing} without a price` : ''}`)),
       (all.length > 0 || editing) && h('button', { 'aria-pressed': String(editing), onclick: () => { editing = !editing; show(); } }, editing ? 'Done' : 'Edit'),
       !editing && h('button', { disabled: !all.length, onclick: async e => { const b = e.target; b.disabled = true; try { await exportExcel(); } catch (x) { fail(x); } b.disabled = false; } }, 'Excel')),
+    h('div', { class: 'toggle', role: 'group', 'aria-label': 'Value to show' }, [['raw', 'Ungraded value'], ['psa', 'PSA 10 value']].map(([v, t]) => h('button', { 'aria-pressed': String(v === worthBy), onclick: () => { worthBy = v; try { localStorage.setItem('card-binder-value', v); } catch {} show(); } }, t))),
     h('input', { id: 'find', type: 'search', value: find, placeholder: 'Find in my binder', 'aria-label': 'Find in my binder', oninput: e => { find = e.target.value; list(); } }),
     h('div', { class: 'row', style: 'margin-top:8px' },
       pick(filter, v => filter = v, [['all', 'All cards'], ['dupes', 'Duplicates to trade'], ['top', 'Top 10 by PSA 10']], 'Show'),
-      pick(sort, v => sort = v, [['recent', 'Newest'], ['value', 'Value'], ['psa', 'PSA 10 value'], ['name', 'Name'], ['set', 'Set order']], 'Sort by'))), out];
+      pick(sort, v => sort = v, [['recent', 'Newest'], ['value', 'Highest value'], ['name', 'Name'], ['set', 'Set order']], 'Sort by'))), out];
 }
 
 function progress() {
