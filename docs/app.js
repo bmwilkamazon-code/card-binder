@@ -11,7 +11,7 @@ import { research, settings, saveSettings } from './research.js';
 
 const $ = id => document.getElementById(id), app = $('app'), sheet = $('sheet');
 const DAY = 864e5;
-const BASES = { sales: '3 or more sales', thin: 'Only 1 or 2 sales', guide: 'PriceCharting price, with sales', estimate: 'Estimate, no sales seen', unchecked: 'Older list, sales not checked' };
+const BASES = { last: 'Most recent sale', sales: '3 or more sales', thin: 'Only 1 or 2 sales', guide: 'PriceCharting price, with sales', estimate: 'Estimate, no sales seen', unchecked: 'Older list, sales not checked' };
 let cat, items = new Map(), tab = 'add', query = '', filter = 'all', sort = 'recent', find = '', openSet = null, setQuery = '', editing = false, worthBy = localStorage.getItem('card-binder-value') === 'psa' ? 'psa' : 'raw';
 
 /** Build an element. Text is always inserted as text, never as markup. */
@@ -71,21 +71,21 @@ function picture(card, variant, big, tell) {
 
 // ---------- research by Claude ----------
 const working = new Map(), MONTH = 30 * DAY;
+const basisText = (basis, sold) => (BASES[basis] || '') + (basis === 'last' && sold ? `, ${day(sold)}` : '');
+/** Cards worth a paid look-up by themselves. Any other card can still be researched from its own page. */
+const isRare = c => !!c.rarity && !/^(common|uncommon)$/i.test(c.rarity);
 /** One look-up at a time per card. It finishes and saves even if the card is closed. */
 function investigate(card, variant) {
   const k = keyOf(card.id, variant);
   if (!working.has(k)) working.set(k, (async () => {
     const r = await track(k, `Claude is researching ${card.name}`, `Research on ${card.name}`, on => research(card, variantLabel(variant), on, store.knownPage(card.id, variant))), held = [];
     if (r.guide?.fits) try { store.savePage(card.id, variant, r.guide.url); } catch { /* an odd address is just not remembered */ }
-    // PriceCharting's own price comes first. Sales are the fallback when it has none behind it.
-    const best = r.guide?.fits && r.guide.basis === 'guide' ? r.guide : r.psa || r.guide;
-    for (const [kind, p] of [['psa10', best], ['raw', r.raw]]) {
-      // TCGplayer's own daily price is better than one read off a page.
-      if (!p || (kind === 'raw' && (await store.getPrice(card.id, variant)).raw_usd != null)) continue;
-      const entry = { card: card.id, variant, kind, usd: p.usd, source: p.source, basis: p.basis };
-      const { warnings } = p.fits === false ? { warnings: ['The page it came from may be for a different version of this card.'] } : store.savePrice(entry); if (warnings) held.push({ entry, warnings });
+    if (r.best) {
+      const entry = { card: card.id, variant, kind: 'psa10', usd: r.best.usd, source: r.best.source, basis: r.best.basis, sold: r.best.sold };
+      const { warnings } = r.best.fits ? store.savePrice({ ...entry, odd: r.odd }) : { warnings: ['The page it came from may be for a different version of this card.'] };
+      if (warnings) held.push({ entry, warnings });
     }
-    const note = { at: r.at, cost: r.cost, summary: r.summary, guide: r.guide, psa: r.psa?.sales || [], raw: r.raw?.sales || [], dropped: r.dropped, held };
+    const note = { at: r.at, cost: r.cost, guide: r.guide, sale: r.sale, held };
     store.saveNote(card.id, variant, note);
     const it = items.get(k); if (it) Object.assign(it, await store.getPrice(card.id, variant));
     return note;
@@ -114,11 +114,11 @@ const updateRaw = () => runBulk('raw', owned(), 4, async (i, b) => {
 });
 const updatePsa = list => runBulk('psa', list, 2, async (i, b) => {
   const n = await investigate(i.c, i.variant); b.cost += n.cost || 0;
-  if (n.held.some(x => x.entry.kind === 'psa10')) b.check.push(i); else if (n.guide || n.psa?.length) b.found++;
+  if (n.held.some(x => x.entry.kind === 'psa10')) b.check.push(i); else if (n.guide || n.sale) b.found++;
 });
 function updateSheet(onlyIfOpen) {
   if (onlyIfOpen && !(sheet.open && sheet.firstChild?.dataset?.update)) return;
-  const b = bulk, going = b && !b.over, all = owned(), need = store.needPsa(all), each = store.usualCost(), key = settings().key;
+  const b = bulk, going = b && !b.over, all = owned(), rare = all.filter(i => isRare(i.c)), need = store.needPsa(rare), each = store.usualCost(), key = settings().key;
   const about = n => usd(n * (each ?? 0.31)), sizes = [...new Set([10, 25, need.length].map(n => Math.min(n, need.length)))];
   const status = b && h('div', { class: 'note' }, h('p', { role: 'status' }, h('b', null, going ? (b.stop ? 'Stopping after the cards in progress…' : `Updating: ${b.done} of ${b.total}`) : `${b.stop ? 'Stopped' : 'Finished'}: ${b.done} of ${plural(b.total, 'card')}`)),
     h('p', null, `${plural(b.found, b.kind === 'raw' ? 'ungraded price' : 'PSA 10 price')} found.${b.kind === 'psa' ? ` Cost so far about ${usd(b.cost)}.` : ''}${b.failed ? ` ${plural(b.failed, 'card')} could not be checked.` : ''}`),
@@ -133,8 +133,8 @@ function updateSheet(onlyIfOpen) {
       h('button', { class: 'go wide', onclick: updateRaw }, `Update ${plural(all.length, 'card')}`),
       h('h3', null, 'PSA 10 values'),
       !key ? h('p', { class: 'soft' }, 'Claude looks these up. Add your key under More first.')
-        : !need.length ? h('p', null, 'Every card has been looked up in the last 30 days.')
-        : [h('p', { class: 'soft' }, `${plural(need.length, 'card')} without a PSA 10 price from the last 30 days, most valuable first. Claude looks up each one, and it uses your Claude Console credit. ${each == null ? 'The cost is a guess until your first look-up.' : 'The cost is based on your recent look-ups.'}`),
+        : !need.length ? h('p', null, rare.length ? 'Every rare card has been looked up in the last 30 days.' : 'There are no rare cards in your binder yet.')
+        : [h('p', { class: 'soft' }, `${plural(need.length, 'rare card')} without a PSA 10 price from the last 30 days, most valuable first. Commons and uncommons are left out. To look one up, open the card. Claude finds the most recent PSA 10 sale of each, and it uses your Claude Console credit. ${each == null ? 'The cost is a guess until your first look-up.' : 'The cost is based on your recent look-ups.'}`),
           sizes.map(n => h('button', { class: 'wide', onclick: () => updatePsa(need.slice(0, n)) }, `${n === need.length ? (n === 1 ? 'Look up 1 card' : `Look up all ${n}`) : `Look up the top ${n}`}, about ${about(n)}`))]]));
   if (!sheet.open) sheet.showModal(); sheet.scrollTop = top;
 }
@@ -165,17 +165,17 @@ function openCard(card, preset) {
   }
   function findings() {
     const { key } = settings();
-    if (working.has(keyOf(card.id, variant))) return h('div', { class: 'note' }, h('p', null, 'Claude is looking up the PriceCharting price and recent sales. This can take a few minutes. You can carry on adding cards, but keep the app open.'), ticker(h, keyOf(card.id, variant)));
+    if (working.has(keyOf(card.id, variant))) return h('div', { class: 'note' }, h('p', null, 'Claude is looking for the most recent PSA 10 sale. This can take a few minutes. You can carry on adding cards, but keep the app open.'), ticker(h, keyOf(card.id, variant)));
     if (!key && !note) return h('p', { class: 'soft' }, 'Claude can look up the PSA 10 price of this card for you. Add your key under More.');
-    return h('div', { class: 'note' }, note && [h('strong', null, 'What Claude found'), h('p', null, note.summary),
-        note.guide ? h('p', null, h('b', null, `PSA 10 on PriceCharting: ${usd(note.guide.usd)}. `), note.guide.basis === 'guide' ? 'The page shows PSA 10 sales. ' : 'No PSA 10 sales were seen, so it is an estimate. ', link(note.guide.url, 'See the page')) : !note.psa?.length && h('p', null, 'No PSA 10 price was found.'),
-        [['PSA 10 sales', note.psa], ['Ungraded sales', note.raw]].map(([t, l]) => l?.length > 0 && [h('p', null, h('b', null, t)), h('ul', { class: 'sales' }, l.map(s => h('li', null, `${usd(s.usd)}, ${day(s.at)}, `, link(s.url, s.source))))]),
-        note.dropped > 0 && h('p', { class: 'soft' }, `${plural(note.dropped, 'sale')} left out: too old, or the source or date could not be confirmed.`),
+    return h('div', { class: 'note' }, note && [h('strong', null, 'What Claude found'),
+        note.sale && h('p', null, h('b', null, `Most recent PSA 10 sale: ${usd(note.sale.usd)}, ${day(note.sale.sold)}. `), link(note.sale.url, note.sale.source)),
+        note.guide ? h('p', null, `PriceCharting’s own PSA 10 price: ${usd(note.guide.usd)}. `, link(note.guide.url, 'See the page')) : !note.sale && !note.psa?.length && h('p', null, 'No PSA 10 sale or price was found.'),
+        note.psa?.length > 0 && [h('p', null, h('b', null, 'PSA 10 sales')), h('ul', { class: 'sales' }, note.psa.map(s => h('li', null, `${usd(s.usd)}, ${day(s.at)}, `, link(s.url, s.source))))],
         note.held.map((x, i) => h('p', { class: 'bad' }, `Claude found ${usd(x.entry.usd)} (${x.entry.kind === 'raw' ? 'ungraded' : 'PSA 10'}), but it was not saved. ${x.warnings.join(' ')} `,
           h('button', { onclick: () => { try { got(store.savePrice({ ...x.entry, confirmed: true })); note = { ...note, held: note.held.filter((_, j) => j !== i) }; store.saveNote(card.id, variant, note); draw(); if (preset) show(); } catch (e) { fail(e); } } }, 'Save it anyway'))),
         h('p', { class: 'soft' }, `${day(note.at)}, cost about ${usd(note.cost)}`)],
       noteError && h('p', { class: 'bad', role: 'alert' }, noteError),
-      key && h('button', { onclick: look }, note ? 'Research again' : 'Research with Claude'));
+      key && h('button', { onclick: look }, note ? 'Research PSA 10 price again' : 'Research PSA 10 price'));
   }
   function savePrice(confirmed) {
     const f = form, usd = parseFloat(String(f.usd).replace(/[$,\s]/g, ''));
@@ -190,7 +190,7 @@ function openCard(card, preset) {
     variant = v; const mine = run + 1;
     load().then(() => { // research what was just entered, unless there is a recent answer
       const s = settings(), fresh = t => t > Date.now() - MONTH;
-      if (mine === run && (onScreen() || owned(v)) && s.key && s.auto && !(fresh(note?.at) && 'guide' in note) && !(['sales', 'guide'].includes(val?.psa_basis) && fresh(val.psa_at))) look();
+      if (mine === run && (onScreen() || owned(v)) && s.key && s.auto && isRare(card) && !(fresh(note?.at) && 'guide' in note) && !(['last', 'sales', 'guide'].includes(val?.psa_basis) && fresh(val.psa_at))) look();
     });
   }
 
@@ -204,11 +204,11 @@ function openCard(card, preset) {
 
   function values() {
     if (!variant) return h('p', { class: 'soft' }, 'Pick the variant that matches your card to see its value.');
-    const box = (kind, title, usdValue, source, at, basis) => h('div', null, h('span', { class: 'soft' }, title),
+    const box = (kind, title, usdValue, source, at, basis, sold) => h('div', null, h('span', { class: 'soft' }, title),
       h('strong', null, !val ? '…' : usdValue == null ? 'No price' : usd(usdValue)),
-      source && h('span', { class: 'soft' }, `${source}, ${day(at)}`), source && h('br'), basis && h('span', { class: basis === 'sales' || basis === 'guide' ? 'soft' : 'soft bad' }, BASES[basis]), basis && h('br'),
+      source && h('span', { class: 'soft' }, `${source}, ${day(at)}`), source && h('br'), basis && h('span', { class: ['last', 'sales', 'guide'].includes(basis) ? 'soft' : 'soft bad' }, basisText(basis, sold)), basis && h('br'),
       val && !val.error && h('button', { class: 'link', onclick: () => { form = { kind, usd: '', source: 'PriceCharting', basis: '' }; draw(); $('usd').focus(); } }, usdValue == null ? 'Add price' : 'Update'));
-    return [h('div', { class: 'vals' }, box('raw', 'Pack-fresh, ungraded', val?.raw_usd, val?.raw_source, val?.raw_at), box('psa10', 'Graded PSA 10', val?.psa_usd ?? val?.est_usd, val?.psa_source ?? val?.est_source, val?.psa_at ?? val?.est_at, val?.psa_basis ?? val?.est_basis)),
+    return [h('div', { class: 'vals' }, box('raw', 'Pack-fresh, ungraded', val?.raw_usd, val?.raw_source, val?.raw_at), box('psa10', 'Graded PSA 10', val?.psa_usd ?? val?.est_usd, val?.psa_source ?? val?.est_source, val?.psa_at ?? val?.est_at, val?.psa_basis ?? val?.est_basis, val?.psa_sold)),
       val?.error && h('p', { class: 'bad' }, val.error), form && priceForm(), findings(),
       h('p', null, 'Check on ', link(store.knownPage(card.id, variant).page || priceChartingUrl(card, variant), 'PriceCharting'), ' or ', link(officialUrl(card), 'Pokemon.com')), pageForm()];
   }
@@ -406,9 +406,9 @@ function installCard() {
 function claudeSettings() {
   const s = settings(), info = h('p', { class: 'soft' }, s.key
     ? 'Your key is saved on this phone only, and is not in backups. Each card researched is charged to your Claude Console account.'
-    : 'Claude can search the web for recent sales when you enter a card. This uses your own Claude Console key and is charged to that account, usually about 8 to 25 cents a card.');
+    : 'Claude can look up the most recent PSA 10 sale of a card. This uses your own Claude Console key and is charged to that account, usually about 10 to 35 cents a card.');
   return [h('h3', null, 'Research by Claude'), info, s.key
-    ? h('div', null, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.auto, onchange: e => saveSettings({ ...s, auto: e.target.checked }) }), 'Research each card as I enter it'),
+    ? h('div', null, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.auto, onchange: e => saveSettings({ ...s, auto: e.target.checked }) }), 'Research each rare card as I enter it'),
         h('button', { onclick: () => { saveSettings({ key: '' }); show(); } }, 'Remove my key'))
     : h('form', { class: 'row', onsubmit: e => { e.preventDefault(); const key = e.target.key.value.trim(); if (!/^sk-ant-\S{20,}$/.test(key)) return toast('That does not look like a Claude key. It starts with sk-ant-.'); saveSettings({ key, auto: true }); show(); toast('Key saved on this phone.'); } },
         h('input', { name: 'key', type: 'password', autocomplete: 'off', placeholder: 'sk-ant-…', 'aria-label': 'Claude Console key', required: true }), h('button', { class: 'go' }, 'Save'))];
@@ -501,10 +501,10 @@ async function exportExcel() {
   const byPsa = (a, b) => (b.psa_usd || 0) - (a.psa_usd || 0) || (b.est_usd || 0) - (a.est_usd || 0) || (b.raw_usd || 0) - (a.raw_usd || 0);
   const COLS = ['Card', 'Number', 'Variant', 'Ungraded value', 'PSA 10 value', 'PSA 10 basis', 'Copies', 'Spare to trade', 'Rarity', 'Ungraded source', 'Ungraded checked', 'PSA 10 source', 'PSA 10 checked', 'Link'];
   const W = [28, 10, 30, 15, 14, 24, 8, 14, 22, 17, 17, 15, 15, 8], bold = a => a.map(b => ({ b }));
-  const line = (c, v, p, qty) => [c.name, numberText(c), variantLabel(v), { usd: p?.raw_usd }, { usd: p?.psa_usd ?? p?.est_usd }, BASES[p?.psa_basis ?? p?.est_basis] || '', qty || '', qty > 1 ? qty - 1 : '', c.rarity,
+  const line = (c, v, p, qty) => [c.name, numberText(c), variantLabel(v), { usd: p?.raw_usd }, { usd: p?.psa_usd ?? p?.est_usd }, basisText(p?.psa_basis ?? p?.est_basis, p?.psa_sold), qty || '', qty > 1 ? qty - 1 : '', c.rarity,
     p?.raw_source, when(p?.raw_at), p?.psa_source ?? p?.est_source, when(p?.psa_at ?? p?.est_at), { url: priceChartingUrl(c, v), text: 'View' }];
   const sum = (l, f) => ({ usd: l.reduce((s, i) => s + (f(i) || 0) * i.qty, 0) }), count = l => l.reduce((s, i) => s + i.qty, 0);
-  const real = all.filter(i => i.psa_basis === 'sales'), few = all.filter(i => i.psa_basis === 'thin'), listed = all.filter(i => i.psa_basis === 'guide'), guessed = all.filter(i => i.est_usd != null), spare = all.filter(i => i.qty > 1).map(i => ({ ...i, qty: i.qty - 1 }));
+  const last = all.filter(i => i.psa_basis === 'last'), real = all.filter(i => i.psa_basis === 'sales'), few = all.filter(i => i.psa_basis === 'thin'), listed = all.filter(i => i.psa_basis === 'guide'), guessed = all.filter(i => i.est_usd != null), spare = all.filter(i => i.qty > 1).map(i => ({ ...i, qty: i.qty - 1 }));
   const used = new Set(['summary', 'all cards']);
   const tabName = n => { const base = n.replace(/[\[\]:*?\/\\']/g, '').slice(0, 27); let t = base, k = 2; while (used.has(t.toLowerCase())) t = `${base} ${k++}`; used.add(t.toLowerCase()); return t; };
   const sets = cat.sets.filter(s => mine.has(s)).reverse();
@@ -512,13 +512,14 @@ async function exportExcel() {
     { name: 'Summary', widths: [44, 24, 16, 16, 26], rows: [
       bold(['My collection', 'Value', 'Copies']),
       ['Ungraded value today', sum(all, i => i.raw_usd), count(all)],
+      ['PSA 10 value from the most recent sale', sum(last, i => i.psa_usd), count(last)],
       ['PSA 10 value backed by 3 or more sales', sum(real, i => i.psa_usd), count(real)],
       ['PSA 10 value backed by only 1 or 2 sales', sum(few, i => i.psa_usd), count(few)],
       ['PriceCharting PSA 10 price, with sales on its page', sum(listed, i => i.psa_usd), count(listed)],
       ['PSA 10 estimates, no sales seen or not checked', sum(guessed, i => i.est_usd), count(guessed)],
       ['Spares to trade, ungraded', sum(spare, i => i.raw_usd), count(spare)], [],
       bold(['Top 10 by PSA 10 value', 'Set', 'PSA 10', 'Ungraded', 'PSA 10 basis']),
-      ...all.filter(i => i.psa_usd != null).sort(byPsa).slice(0, 10).map(i => [`${i.c.name} ${numberText(i.c)}, ${variantLabel(i.variant)}`, i.c.set.name, { usd: i.psa_usd }, { usd: i.raw_usd }, BASES[i.psa_basis] || '']), [],
+      ...all.filter(i => i.psa_usd != null).sort(byPsa).slice(0, 10).map(i => [`${i.c.name} ${numberText(i.c)}, ${variantLabel(i.variant)}`, i.c.set.name, { usd: i.psa_usd }, { usd: i.raw_usd }, basisText(i.psa_basis, i.psa_sold)]), [],
       bold(['Set progress', 'Series', 'Have', 'Cards', 'Complete %']),
       ...sets.map(s => [s.name, s.serie, mine.get(s).size, s.cards.length, Math.round(mine.get(s).size / s.cards.length * 1000) / 10]), [],
       ['PSA 10 values only apply if a card is graded and comes back a 10. Blank means no price was found.']] },

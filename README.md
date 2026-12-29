@@ -20,8 +20,8 @@ It opens without a connection too, but prices need the internet.
 It is not part of the website, so other people do not see it.
 
 ## Research by Claude
-Under More, paste a key from the Claude Console. When you enter a card, Claude looks up PriceCharting's PSA 10 price and any dated sales, and lists each sale with its price, date and page.
-If PriceCharting has no price with sales behind it, the app works out a value from dated sales: the middle price of up to ten sales from the past year. A sale counts only if it is dated, comes from PriceCharting, PSA, Card Ladder, eBay or TCGplayer, and the search really returned that page.
+Under More, paste a key from the Claude Console. Claude then finds the most recent PSA 10 sale of a card, and PriceCharting's own PSA 10 price. Rare cards are looked up as they are entered (this can be turned off). Any other card has a button on its page.
+The newest sale is the value. A sale over a year old gives way to PriceCharting's price, and one far from that price is held for checking. A sale counts only if it is dated, comes from PriceCharting, PSA, Card Ladder, eBay or TCGplayer, and Claude was really shown that page. To save money the card's PriceCharting page is read first, and the web is searched only if that does not settle it.
 Each person uses their own key. Never put a key in these files. Use one made just for this app, in its own workspace with a low spending limit.
 `docs/anthropic.js` is Anthropic's official JavaScript library, bundled with esbuild (Apache-2.0 licence).
 
@@ -42,8 +42,8 @@ Checks 60 cards, the four-copy limit, Basic Pokémon, ACE SPEC and Radiant limit
 **Pictures:** a version with its own TCGplayer picture shows that picture. Otherwise the card's regular picture is shown, any shine is drawn on, and the app says so. Pictures load from TCGdex, pokemontcg.io and TCGplayer.
 **Search:** every typed word must fit the card's name, number, set, set code, rarity or version. Misspelt words are corrected, and if nothing fits, the closest cards are shown and labelled as such.
 **The right PriceCharting page:** a page confirmed once is remembered on the device and read first next time. A person can also paste the right page on a card.
-**PSA 10 prices:** Claude reads PriceCharting's own PSA 10 price from the card's page or a search result. The app checks that the page is for that card and version (`pageFits` in `docs/pricing.js`). Prices with PSA 10 sales behind them count towards totals. Others are labelled estimates and kept apart.
-**Updating many values:** Binder > Update values refreshes every ungraded price for free, or has Claude look up PSA 10 prices for the top 10, top 25 or all cards that need one. It shows a rough cost first and can be stopped.
+**PSA 10 prices:** the app checks that a PriceCharting page is for that card and version (`pageFits` in `docs/pricing.js`), and that the figure is on the page when its text is available. Prices with a PSA 10 sale behind them count towards totals. Others are labelled estimates and kept apart.
+**Updating many values:** Binder > Update values refreshes every ungraded price for free, or has Claude look up PSA 10 prices for the rare cards that need one (Common, Uncommon and cards with no listed rarity are left out). It shows a rough cost first and can be stopped.
 **While Claude works:** a clock shows the time and the step Claude's reply has reached (`docs/progress.js`), and says so if nothing has arrived for a minute.
 **Loading a spreadsheet:** `docs/sheet.js` reads .xlsx and CSV files on the device. It finds the name, number, set, version, quantity and owned columns itself, leaves out cards marked as not owned, and shows everything for checking before it is added. Rows that do not clearly match one card are never guessed.
 **Chase list:** wanted cards with their price and the deck they are for. Add missing cards, suggested Trainers, or Claude's picks from cards not owned.

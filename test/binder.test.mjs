@@ -50,20 +50,25 @@ test('the binder saves on this device, and a backup restores it', async () => {
   assert.equal(store.listItems().length, 0);
   assert.throws(() => store.importData({ format: 'other' }));
 });
-test('research counts only dated sales from trusted pages the search returned', async () => {
-  const { readAnswer } = await import('../docs/research.js');
-  const now = Date.parse('2026-12-28T12:00:00Z'), url = 'https://www.pricecharting.com/game/pokemon-base-set/charizard-4';
-  const sale = (usd, date = '2026-12-01', u = url) => ({ usd, date, url: u });
-  const run = (psa, found = url) => readAnswer([{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: found }] }, { type: 'text', text: '{}' },
-    { type: 'text', text: JSON.stringify({ psa10_sales: psa, ungraded_sales: [], summary: 'Sold.' }) }], now);
-  const r = run([sale(500), sale(900), sale(520)]);
-  assert.equal(r.psa.usd, 520); assert.equal(r.psa.basis, 'sales'); assert.equal(r.psa.source, 'PriceCharting'); assert.equal(r.raw, null);
-  assert.equal(run([sale(500), sale(600)]).psa.usd, 550);
-  assert.equal(run([sale(500)]).psa.basis, 'thin');
-  assert.equal(run([]).psa, null);
-  for (const [bad, found] of [[sale(500, '2024-01-01')], [sale(500, 'recently')], [sale(500, '2027-06-01')], [sale(0)], [sale(500), 'https://www.pricecharting.com/other'],
-    [sale(500, '2026-12-01', 'https://notpricecharting.com/x'), 'https://notpricecharting.com/x']]) { const b = run([bad], found); assert.equal(b.psa, null); assert.equal(b.dropped, 1); }
+test('research takes the newest PSA 10 sale only when it was really shown', async () => {
+  const { readAnswer } = await import('../docs/research.js'), now = Date.parse('2026-12-28T12:00:00Z');
+  const url = 'https://www.pricecharting.com/game/pokemon-base-set/charizard-4', card = { name: 'Charizard', number: '4', set: { name: 'Base Set' }, variants: ['holo'] };
+  const sale = (usd, date = '2026-12-01', u = url) => ({ usd, date, url: u }), pc = (usd, shows_sales = true) => ({ usd, url, shows_sales });
+  const run = (l, g, { found = url, page = null } = {}) => readAnswer([page ? { type: 'web_fetch_tool_result', content: { type: 'web_fetch_result', url: found, content: { source: { data: page } } } } : { type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: found }] },
+    { type: 'text', text: JSON.stringify({ latest_psa10_sale: l ? [l] : [], pricecharting_psa10: g ? [g] : [] }) }], now, card, 'Holo');
+  let r = run(sale(500), pc(520)); assert.equal(r.best.usd, 500); assert.equal(r.best.basis, 'last'); assert.equal(new Date(r.best.sold).toISOString().slice(0, 10), '2026-12-01'); assert.deepEqual(r.odd, []);
+  assert.equal(run(sale(100), pc(520)).odd.length, 1); assert.equal(run(sale(500)).odd.length, 0);
+  assert.equal(run(sale(500, '2025-01-01'), pc(520)).best.basis, 'guide'); assert.equal(run(sale(500, '2025-01-01')).best.basis, 'last');
+  assert.equal(run(null, pc(520)).best.usd, 520); assert.equal(run(null, pc(520, false)).best.basis, 'estimate'); assert.equal(run().best, null);
+  assert.equal(run(sale(1500), null, { page: '2026-12-01 $1,500.00' }).best.usd, 1500); assert.equal(run(sale(1500), null, { page: '2026-12-01 $1,400.00' }).best, null);
+  for (const [bad, found] of [[sale(500, 'recently')], [sale(500, '2027-06-01')], [sale(0)], [sale(500), 'https://www.pricecharting.com/other'], [sale(500, '2026-12-01', 'https://notpricecharting.com/x'), 'https://notpricecharting.com/x']]) assert.equal(run(bad, null, { found: found || url }).best, null);
+  const other = url.replace('charizard-4', 'charizard-1st-edition-4'); assert.equal(run(sale(500, '2026-12-01', other), null, { found: other }).best.fits, false);
   assert.throws(() => readAnswer([{ type: 'text', text: 'hello' }]));
+});
+test('the sale date is kept, survives a backup, and odd sales are held', async () => {
+  const store = await import('../docs/store.js'), sold = Date.parse('2026-12-01T12:00:00Z'), e = { card: 't-sale', variant: 'holo', kind: 'psa10', usd: 50, source: 'PriceCharting', basis: 'last', sold };
+  assert.ok(store.savePrice({ ...e, odd: ['Far off.'] }).warnings); const v = store.savePrice(e); assert.equal(v.psa_usd, 50); assert.equal(v.psa_sold, sold);
+  const b = store.makeBackup(), p = b.prices.find(x => x.card === 't-sale'); assert.equal(p.sold, sold); assert.throws(() => store.importData({ ...b, prices: [{ ...p, sold: 'x' }] }));
 });
 test('guide estimates are never shown as a value', async () => {
   let mem = {};
@@ -308,7 +313,7 @@ test('PriceCharting prices are taken only from the right page', async () => {
   assert.ok(pageFits(b + 'reverse-holo-12', v, 'Reverse holo')); assert.ok(!pageFits(b + '12', v, 'Reverse holo')); assert.ok(!pageFits(b + 'reverse-holo-12', v, 'Holo'));
   assert.ok(pageFits(b + 'master-ball-12', v, 'Reverse holo, Master Ball pattern')); assert.ok(!pageFits(b + 'reverse-holo-12', v, 'Reverse holo, Master Ball pattern'));
   const url = P + 'pokemon-white-flare/victini-172', run = (usd, data, shows_sales = true) => readAnswer([{ type: 'web_fetch_tool_result', content: { type: 'web_fetch_result', url, content: { type: 'document', source: { type: 'text', data } } } },
-    { type: 'text', text: JSON.stringify({ pricecharting_psa10: [{ usd, url, shows_sales }], psa10_sales: [], ungraded_sales: [], summary: '' }) }], Date.now(), vic, 'Holo').guide;
+    { type: 'text', text: JSON.stringify({ pricecharting_psa10: [{ usd, url, shows_sales }], latest_psa10_sale: [] }) }], Date.now(), vic, 'Holo').guide;
   assert.deepEqual(run(1135.25, 'PSA 10 $1,135.25'), { usd: 1135.25, url, source: 'PriceCharting', basis: 'guide', fits: true });
   assert.equal(run(1135.25, 'PSA 10 $1,135.25', false).basis, 'estimate'); assert.equal(run(999, 'PSA 10 $1,135.25'), null);
 });

@@ -47,10 +47,10 @@ export function doubts({ kind, usd }, now) {
   return out;
 }
 
-/** How solid a PSA 10 price is. 'guide' is PriceCharting's own price on a page that shows PSA 10 sales. 'estimate' has no sales behind it. */
-export const BASES = ['sales', 'thin', 'guide', 'estimate', 'unchecked'];
+/** How solid a PSA 10 price is. 'last' is the newest dated sale. 'guide' is PriceCharting's own price on a page that shows PSA 10 sales. 'estimate' has no sales behind it. */
+export const BASES = ['last', 'sales', 'thin', 'guide', 'estimate', 'unchecked'];
 /** The ones that count towards totals: there are sales behind them. The others are shown, but labelled and kept apart. */
-export const SOLD = ['sales', 'thin', 'guide'];
+export const SOLD = ['last', 'sales', 'thin', 'guide'];
 
 const words = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9]+/).filter(Boolean).map(w => w.replace(/^0+(?=\d)/, ''));
 /** A card made in one version only: its page need not name the pattern. */
@@ -77,12 +77,4 @@ export function pageFits(url, card, label) {
   if (!left.every(w => l.includes(w) || plain.includes(w))) return false;
   const need = only(card) ? [] : l.filter(w => !plain.includes(w)), special = need.filter(w => w !== 'reverse');
   return special.length ? special.some(w => left.includes(w)) : !need.length || left.includes('reverse');
-}
-
-/** A value worked out from real sales: the middle price of the ten newest from the past year. Null without any. */
-export function fromSales(sales, now = Date.now()) {
-  const list = sales.filter(s => s.usd > 0 && s.at <= now + 864e5 && s.at > now - 365 * 864e5).sort((a, b) => b.at - a.at).slice(0, 10);
-  if (!list.length) return null;
-  const by = list.map(s => s.usd).sort((a, b) => a - b), m = by.length >> 1;
-  return { usd: Math.round((by.length % 2 ? by[m] : (by[m - 1] + by[m]) / 2) * 100) / 100, basis: list.length >= 3 ? 'sales' : 'thin', sales: list };
 }

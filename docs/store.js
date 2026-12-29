@@ -19,7 +19,7 @@ function view(s, key) {
   // A price with sales behind it comes first. Without one, an estimate is passed on separately so it is never counted as a value.
   const r = s.prices[key]?.raw?.at(-1) || {}, p = s.prices[key]?.psa10?.findLast(e => SOLD.includes(e.basis)) || {}, g = p.usd == null && s.prices[key]?.psa10?.at(-1) || {};
   return { raw_usd: r.usd ?? null, raw_source: r.source ?? null, raw_at: r.at ?? null,
-    psa_usd: p.usd ?? null, psa_source: p.source ?? null, psa_at: p.at ?? null, psa_basis: p.basis ?? null, est_usd: g.usd ?? null, est_source: g.source ?? null, est_at: g.at ?? null, est_basis: g.basis ?? null, looked: s.looked[key] ?? null };
+    psa_usd: p.usd ?? null, psa_source: p.source ?? null, psa_at: p.at ?? null, psa_basis: p.basis ?? null, psa_sold: p.sold ?? null, est_usd: g.usd ?? null, est_source: g.source ?? null, est_at: g.at ?? null, est_basis: g.basis ?? null, looked: s.looked[key] ?? null };
 }
 function record(s, key, kind, entry) {
   const list = (s.prices[key] ||= {})[kind] ||= [];
@@ -144,14 +144,14 @@ export async function getPrice(card, variant, force = false) {
 }
 
 /** Save a typed-in price, or return { warnings } when it looks wrong and has not been confirmed. */
-export function savePrice({ card, variant, kind, usd, source, basis, confirmed }) {
+export function savePrice({ card, variant, kind, usd, source, basis, sold, odd = [], confirmed }) {
   usd = Math.round(usd * 100) / 100;
   if (!SOURCES.includes(source)) throw new Error('Choose where the price came from.');
   if (!(usd > 0 && usd < 1e7)) throw new Error('Enter a price in dollars.');
   if (kind === 'psa10' && (!BASES.includes(basis) || basis === 'unchecked')) throw new Error('Say what the price is based on.');
-  const k = keyOf(card, variant), warnings = confirmed ? [] : doubts({ kind, usd }, view(read(), k));
+  const k = keyOf(card, variant), warnings = confirmed ? [] : [...odd, ...doubts({ kind, usd }, view(read(), k))];
   if (warnings.length) return { warnings };
-  return change(s => { record(s, k, kind, { usd, source, at: Date.now(), ...(kind === 'psa10' && { basis }) }); return view(s, k); });
+  return change(s => { record(s, k, kind, { usd, source, at: Date.now(), ...(kind === 'psa10' && { basis, ...(sold && { sold }) }) }); return view(s, k); });
 }
 
 /** Load a card list or backup. Cards already in the binder and prices already saved are left alone. */
@@ -160,7 +160,7 @@ export function importData(d) {
   if (d?.format !== 'card-binder-1' || !Array.isArray(d.items) || !Array.isArray(d.prices)) bad();
   const ok = o => /^[\w.\-!%?]{1,60}$/.test(o?.card) && /^[\w|+.\-]{1,160}$/.test(o.variant);
   if (!d.items.every(i => ok(i) && Number.isInteger(i.qty) && i.qty > 0 && i.qty < 1000)) bad();
-  if (!d.prices.every(p => ok(p) && KINDS.includes(p.kind) && SOURCES.includes(p.source) && p.usd > 0 && p.usd < 1e7 && p.checked > 0 && p.checked <= Date.now() + DAY && (p.basis == null || BASES.includes(p.basis)))) bad();
+  if (!d.prices.every(p => ok(p) && KINDS.includes(p.kind) && SOURCES.includes(p.source) && p.usd > 0 && p.usd < 1e7 && p.checked > 0 && p.checked <= Date.now() + DAY && (p.basis == null || BASES.includes(p.basis)) && (p.sold == null || (p.sold > 0 && p.sold <= Date.now() + DAY)))) bad();
   const decks = d.decks ?? [];
   if (!Array.isArray(decks) || !decks.every(x => /^\w{1,40}$/.test(x?.id) && typeof x.name === 'string' && ['standard', 'expanded', 'casual'].includes(x.format) && x.cards && typeof x.cards === 'object'
     && Object.entries(x.cards).every(([c, q]) => /^[\w.\-!%?]{1,60}$/.test(c) && Number.isInteger(q) && q > 0 && q <= 60))) bad();
@@ -171,7 +171,7 @@ export function importData(d) {
     for (const x of chase) if (!s.chase.some(y => y.card === x.card && y.deck === x.deck)) s.chase.push({ card: x.card, deck: x.deck, qty: x.qty, why: String(x.why || '').slice(0, 600), added: Number(x.added) || Date.now() });
     for (const x of decks) if (!s.decks.some(y => y.id === x.id)) s.decks.push({ id: x.id, name: x.name.slice(0, 40), format: x.format, cards: x.cards, plan: cleanPlan(x.plan) });
     for (const i of d.items) { const k = keyOf(i.card, i.variant); if (!Object.hasOwn(s.items, k)) { s.items[k] = { qty: i.qty, updated: Number(i.updated) || Date.now() }; items++; } }
-    for (const p of d.prices) prices += record(s, keyOf(p.card, p.variant), p.kind, { usd: p.usd, source: p.source, at: p.checked, ...(p.basis && { basis: p.basis }) });
+    for (const p of d.prices) prices += record(s, keyOf(p.card, p.variant), p.kind, { usd: p.usd, source: p.source, at: p.checked, ...(p.basis && { basis: p.basis }), ...(p.sold && { sold: p.sold }) });
     return { items, prices };
   });
 }
@@ -180,7 +180,7 @@ export function makeBackup() {
   const s = read();
   return { format: 'card-binder-1', made: new Date().toISOString(), chase: s.chase, decks: s.decks.map(({ id, name, format, cards, plan }) => ({ id, name, format, cards, plan })),
     items: Object.entries(s.items).map(([k, i]) => ({ ...split(k), ...i })),
-    prices: Object.entries(s.prices).flatMap(([k, p]) => KINDS.flatMap(kind => (p[kind] || []).map(e => ({ ...split(k), kind, usd: e.usd, source: e.source, basis: e.basis ?? null, checked: e.at })))) };
+    prices: Object.entries(s.prices).flatMap(([k, p]) => KINDS.flatMap(kind => (p[kind] || []).map(e => ({ ...split(k), kind, usd: e.usd, source: e.source, basis: e.basis ?? null, ...(e.sold && { sold: e.sold }), checked: e.at })))) };
 }
 export const markBackup = () => change(s => { s.backup = Date.now(); });
 
