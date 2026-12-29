@@ -5,6 +5,7 @@ import { readSheets, readCards, tally, findVariant } from './sheet.js';
 import { SOURCES } from './pricing.js';
 import * as store from './store.js';
 import { raritySymbol } from './rarity.js';
+import { track, ticker } from './progress.js';
 import { extras } from './extra.js';
 import { research, settings, saveSettings } from './research.js';
 
@@ -62,7 +63,7 @@ const working = new Map(), MONTH = 30 * DAY;
 function investigate(card, variant) {
   const k = keyOf(card.id, variant);
   if (!working.has(k)) working.set(k, (async () => {
-    const r = await research(card, variantLabel(variant)), held = [];
+    const r = await track(k, `Claude is researching ${card.name}`, `Research on ${card.name}`, on => research(card, variantLabel(variant), on)), held = [];
     for (const [kind, p] of [['psa10', r.psa], ['raw', r.raw]]) {
       // TCGplayer's own daily price is better than one read off a page.
       if (!p || (kind === 'raw' && (await store.getPrice(card.id, variant)).raw_usd != null)) continue;
@@ -103,7 +104,7 @@ function openCard(card, preset) {
   }
   function findings() {
     const { key } = settings();
-    if (working.has(keyOf(card.id, variant))) return h('p', { class: 'note', role: 'status' }, 'Claude is searching for recent sales. This can take a minute, and you can carry on.');
+    if (working.has(keyOf(card.id, variant))) return h('div', { class: 'note' }, h('p', null, 'Claude is searching for recent sales. This can take a few minutes. You can carry on adding cards, but keep the app open.'), ticker(h, keyOf(card.id, variant)));
     if (!key && !note) return h('p', { class: 'soft' }, 'Claude can look up real sales of this card for you. Add your key under More.');
     return h('div', { class: 'note' }, note && [h('strong', null, 'What Claude found'), h('p', null, note.summary),
         !note.psa?.length && h('p', null, 'No PSA 10 sale could be confirmed, so no PSA 10 value was saved.'),

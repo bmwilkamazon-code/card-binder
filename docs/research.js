@@ -40,18 +40,20 @@ export function readAnswer(content, now = Date.now()) {
 }
 
 /** Ask Claude and wait for the whole answer. Returns everything it sent and what it cost. */
-async function ask(system, question, schema, searches) {
+async function ask(system, question, schema, searches, on) {
   const { Anthropic } = await import('./anthropic.js');
   const client = new Anthropic({ apiKey: settings().key, dangerouslyAllowBrowser: true, maxRetries: 1 });
   const messages = [{ role: 'user', content: question }], content = []; let cost = 0, m;
   try {
     for (let turn = 0; turn < 4; turn++) {
-      m = await client.beta.messages.stream({
+      const reply = client.beta.messages.stream({
         model: 'claude-opus-5-6', max_tokens: 16000, system, messages,
         output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
         ...(searches && { tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: searches }] }),
         betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-      }).finalMessage();
+      });
+      if (on) reply.on('streamEvent', e => on(e));
+      m = await reply.finalMessage();
       const u = m.usage; // Claude Opus 5.6 prices, plus one cent a search
       cost += ((u.input_tokens || 0) * 4 + (u.cache_creation_input_tokens || 0) * 5 + (u.cache_read_input_tokens || 0) * 0.2 + (u.output_tokens || 0) * 20) / 1e6 + (u.server_tool_use?.web_search_requests || 0) * 0.01;
       content.push(...m.content);
@@ -70,8 +72,8 @@ async function ask(system, question, schema, searches) {
   return { content, cost };
 }
 
-export async function research(card, variantName) {
-  const { content, cost } = await ask(SYSTEM, `Card: ${card.name}\nSet: ${card.set.name} (${card.set.serie}, ${card.set.date})\nNumber: ${card.number}${card.set.official ? ` of ${card.set.official}` : ''}\nRarity: ${card.rarity || 'not known'}\nVariant: ${variantName}\nToday: ${new Date().toDateString()}`, SCHEMA, 4);
+export async function research(card, variantName, on) {
+  const { content, cost } = await ask(SYSTEM, `Card: ${card.name}\nSet: ${card.set.name} (${card.set.serie}, ${card.set.date})\nNumber: ${card.number}${card.set.official ? ` of ${card.set.official}` : ''}\nRarity: ${card.rarity || 'not known'}\nVariant: ${variantName}\nToday: ${new Date().toDateString()}`, SCHEMA, 4, on);
   return { ...readAnswer(content), cost, at: Date.now() };
 }
 
@@ -128,8 +130,8 @@ export function readRating(content, facts) {
   const keep = l => (l || []).slice(0, 3).filter(sound).map(s => s.slice(0, 400));
   return { rating: a.rating, verdict: a.verdict.slice(0, 600), good: keep(a.good_points), bad: keep(a.concerns) };
 }
-export async function rateTrade(facts) {
-  const { content, cost } = await ask(RATE_SYSTEM, facts, RATE_SCHEMA, 0);
+export async function rateTrade(facts, on) {
+  const { content, cost } = await ask(RATE_SYSTEM, facts, RATE_SCHEMA, 0, on);
   return { ...readRating(content, facts), facts, cost, at: Date.now() };
 }
 
@@ -141,13 +143,13 @@ async function loadText(id) {
   } catch { /* left out below */ }
   return texts.get(id);
 }
-export async function deckAdvice(deck, list, spares, format, focus = '', chase = false) {
+export async function deckAdvice(deck, list, spares, format, focus = '', chase = false, on) {
   const ids = [...new Set([...list.map(x => x.c.id), ...spares.map(c => c.id)])], queue = [...ids];
   await Promise.all(Array.from({ length: 6 }, async () => { for (let id; (id = queue.shift());) await loadText(id); }));
   if (list.some(x => !texts.has(x.c.id))) // a basic Energy has no text, which is fine
      throw new Error('The text of some cards in this deck could not be loaded. Check your internet and try again.');
   const spareText = new Map(spares.filter(c => texts.get(c.id)).map(c => [c.id, texts.get(c.id)]));
   const block = (c, n) => `[${c.id}] ${n ? n + ' x ' : ''}${c.name}\n${texts.get(c.id) || 'No text printed.'}`;
-  const { content, cost } = await ask(chase ? CHASE_SYSTEM : DECK_SYSTEM, `Format: ${format}\n${focus && `FOCUS: ${focus}\n`}Today: ${new Date().toDateString()}\n\nDECK\n${list.map(x => block(x.c, x.qty)).join('\n\n')}\n\n${chase ? 'WANTED' : 'SPARES'}\n${spares.filter(c => spareText.has(c.id)).map(c => block(c)).join('\n\n')}`, DECK_SCHEMA, 3);
+  const { content, cost } = await ask(chase ? CHASE_SYSTEM : DECK_SYSTEM, `Format: ${format}\n${focus && `FOCUS: ${focus}\n`}Today: ${new Date().toDateString()}\n\nDECK\n${list.map(x => block(x.c, x.qty)).join('\n\n')}\n\n${chase ? 'WANTED' : 'SPARES'}\n${spares.filter(c => spareText.has(c.id)).map(c => block(c)).join('\n\n')}`, DECK_SCHEMA, 3, on);
   return { ...readAdvice(content, new Set(list.map(x => x.c.id)), spareText, chase), cost, at: Date.now() };
 }

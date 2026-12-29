@@ -1,4 +1,5 @@
 // The Trade and Decks screens.
+import { track, ticker } from './progress.js';
 import { FORMATS, isLegal, copiesFor, checkDeck, compareTrade, swapIsSound, TYPES, SPEEDS, DAMAGE, TARGETS, cleanPlan, hasPlan, fitsPlan, fittingAttack, describeAttack, attacksOf, isBasicEnergy, energyTypes, energyNow, setEnergy, recommendEnergy } from './play.js';
 import { deckAdvice, rateTrade, RATINGS, settings, saveSettings } from './research.js';
 import { deckFacts, suggestTrainers, wantedPokemon } from './trainers.js';
@@ -91,7 +92,7 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
       ...(r.lost.length ? [`Last copy given away: ${r.lost.map(c => c.name).join(', ')}`] : []), 'Saved decks and evolution lines', ...(r.deckNotes.length ? r.deckNotes.map(n => `- ${n.text}`) : ['- no effect'])].join('\n');
     const go = async () => {
       rating = true; rateProblem = null; show();
-      try { const a = await rateTrade(facts); if (JSON.stringify(store.getTrade().give) === JSON.stringify(t.give) && JSON.stringify(store.getTrade().get) === JSON.stringify(t.get)) store.saveRating(a); else rateProblem = 'The trade changed while Claude was rating it. Rate it again.'; } catch (e) { rateProblem = e.message; }
+      try { const a = await track('trade', 'Claude is rating your trade', 'Your trade rating', on => rateTrade(facts, on)); if (JSON.stringify(store.getTrade().give) === JSON.stringify(t.give) && JSON.stringify(store.getTrade().get) === JSON.stringify(t.get)) store.saveRating(a); else rateProblem = 'The trade changed while Claude was rating it. Rate it again.'; } catch (e) { rateProblem = e.message; }
       rating = false; show('trade');
     };
     const a = t.rating, on = s.key && s.rate;
@@ -101,7 +102,7 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
           a.good.length > 0 && [h('h3', null, 'Good points'), h('ul', null, a.good.map(x => h('li', null, x)))], a.bad.length > 0 && [h('h3', null, 'Concerns'), h('ul', null, a.bad.map(x => h('li', null, x)))],
           a.facts !== facts && h('p', { class: 'bad' }, 'Prices or your cards have changed since this rating.'), h('p', { class: 'soft' }, `${day(a.at)}, cost about ${usd(a.cost)}. This is Claude’s opinion, based on the prices and facts shown above.`)],
         rateProblem && h('p', { class: 'bad', role: 'alert' }, rateProblem),
-        rating ? h('p', { role: 'status' }, 'Claude is weighing the trade…') : r.unpriced.length ? h('p', null, 'Claude can rate this once every card has a price.')
+        rating ? [h('p', null, 'Claude is weighing the trade…'), ticker(h, 'trade')] : r.unpriced.length ? h('p', null, 'Claude can rate this once every card has a price.')
           : [!a && h('p', { class: 'soft' }, 'Sends the facts above to Claude. Charged to your Console account.'), h('button', { onclick: go }, a ? 'Rate again' : 'Rate this trade')]]);
   }
 
@@ -200,7 +201,7 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
     const score = c => (names.has(c.name) || names.has(c.from) ? 4 : 0) + (c.kind === 'Trainer' ? 2 : 0) + (c.types.some(t => types.has(t)) ? 1 : 0) + (hasPlan(plan) && fitsPlan(c, plan) ? 3 : 0);
     const facts = hunt && deckFacts(cat, deck, plan, recommendEnergy(cat, deck, plan));
     const pool = !hunt ? spare.sort((a, b) => score(b) - score(a)).slice(0, 60) : [...wantedPokemon(cat, deck, facts, plan, count, fitsPlan), ...suggestTrainers(cat, texts || {}, deck, facts, count).filter(x => !x.own && !x.inDeck).slice(0, 35).map(x => x.c)], { key } = settings(), a = deck[key2];
-    const ask = async () => { working = me; problem = null; show(); try { const got = await deckAdvice(deck, r.list, pool, FORMATS[deck.format], focusText(plan), hunt), ok = got.swaps.filter(s => swapIsSound(cat, deck, s.out, s.in)); store.saveAdvice(deck.id, { ...got, swaps: ok, dropped: got.dropped + got.swaps.length - ok.length }, key2); } catch (e) { problem = { me, text: e.message }; } working = null; show('decks'); };
+    const ask = async () => { working = me; problem = null; show(); try { const got = await track(me, `Claude is studying ${deck.name}`, `Advice for ${deck.name}`, on => deckAdvice(deck, r.list, pool, FORMATS[deck.format], focusText(plan), hunt, on)), ok = got.swaps.filter(s => swapIsSound(cat, deck, s.out, s.in)); store.saveAdvice(deck.id, { ...got, swaps: ok, dropped: got.dropped + got.swaps.length - ok.length }, key2); } catch (e) { problem = { me, text: e.message }; } working = null; show('decks'); };
     return h('div', { class: 'note' }, h('h2', null, hunt ? 'Make this deck better' : 'Deck advice from Claude'),
       a && [h('p', null, a.summary), a.swaps.map(s => { const o = cat.byId.get(s.out), i = cat.byId.get(s.in); return (o || !s.out) && i && h('div', { class: 'swap' }, h('p', null, h('b', null, `${o ? `Swap 1 ${o.name} (${numberText(o)}) for` : 'Add'} 1 ${i.name} (${hunt ? `${i.set.name} ` : ''}${numberText(i)})`)), h('p', null, s.why), h('p', { class: 'soft' }, `The card says: “${s.quote}”`),
           hunt ? h('button', { disabled: chasing(i.id, deck.id), onclick: () => chase([{ card: i.id, qty: copiesFor(cat, i, count) + 1, why: s.why }], deck.id) }, chasing(i.id, deck.id) ? 'On your chase list' : 'Add to chase list')
@@ -208,7 +209,7 @@ export function extras({ h, usd, plural, day, link, picture, cardRow, numberText
         !a.swaps.length && h('p', null, `No suggestion from ${hunt ? 'the cards checked' : 'your own cards'} could be backed up by what the cards say.`), a.dropped > 0 && h('p', { class: 'soft' }, `${plural(a.dropped, 'suggestion')} left out because the app could not confirm the card text, or the swap would break the deck.`),
         a.sources.length > 0 && h('p', null, 'Pages read: ', a.sources.map((u, i) => [i ? ', ' : '', link(u, new URL(u).hostname.replace('www.', ''))])), h('p', { class: 'soft' }, `${day(a.at)}, cost about ${usd(a.cost)}. This is Claude’s opinion of how the cards work together, not a tested result.`)],
       problem?.me === me && h('p', { class: 'bad', role: 'alert' }, problem.text),
-      working === me ? h('p', { role: 'status' }, 'Claude is reading the cards. This can take a few minutes, so keep the app open.')
+      working === me ? [h('p', null, 'Claude is reading the cards. This can take a few minutes, so keep the app open.'), ticker(h, me)]
         : !key ? h('p', { class: 'soft' }, hunt ? 'Add your Claude key under More to have Claude pick cards worth chasing. The suggestions above work without it.' : 'Add your Claude key under More to get swap ideas from cards you own.') : !r.list.length ? h('p', { class: 'soft' }, 'Add some cards to the deck first.')
         : !pool.length ? h('p', { class: 'soft' }, hunt ? 'No cards to compare yet.' : `You have no spare cards that are legal in ${FORMATS[deck.format]}, so there is nothing to swap in.`)
         : [!a && h('p', { class: 'soft' }, `Claude compares this deck with ${hunt ? `${plural(pool.length, 'card')} you do not own that suit it` : `${plural(pool.length, 'spare card')} you own`}, using the text printed on them. This sends the deck and those cards to Claude. It is charged to your Console account and costs more than a price look-up.`), h('button', { disabled: !!working, onclick: ask }, a ? 'Ask again' : hunt ? 'Find cards to chase' : 'Suggest swaps')]);

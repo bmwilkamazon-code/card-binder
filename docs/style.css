@@ -74,3 +74,8 @@ a{color:var(--act)}
 .tools{flex-wrap:wrap;gap:6px}.tools>button{white-space:nowrap;padding:0 11px;min-height:44px}
 .explain button{width:100%}.explain b,.explain span{display:block}.explain span{font-size:14px;line-height:1.35;margin-top:2px}
 .toggle{display:flex;margin:10px 0 8px;border:2px solid var(--bg);border-radius:12px;overflow:hidden}.toggle button{flex:1;border-radius:0;min-height:44px;background:none;color:#1c1b29}.toggle button[aria-pressed=true]{background:var(--bg);color:var(--ink)}
+.ticker,#jobs{display:flex;gap:12px;justify-content:space-between;align-items:center}.ticker b,#jobs b{font-variant-numeric:tabular-nums}
+.ticker::before,#jobs::before{content:'';flex:none;width:12px;height:12px;border-radius:50%;background:var(--act);animation:beat 1.2s ease-in-out infinite}.ticker span,#jobs span{flex:1;min-width:0}
+#jobs{position:fixed;inset:auto 0 calc(57px + env(safe-area-inset-bottom));z-index:3;min-height:40px;padding:6px 16px;background:var(--field);border-top:1px solid var(--line);font-size:14px}#jobs[hidden]{display:none}#jobs.done::before{animation:none}
+.busy main{padding-bottom:calc(140px + env(safe-area-inset-bottom))}.busy #toast{bottom:calc(116px + env(safe-area-inset-bottom))}
+@keyframes beat{50%{opacity:.25}}@media (prefers-reduced-motion:reduce){.ticker::before,#jobs::before{animation:none}}

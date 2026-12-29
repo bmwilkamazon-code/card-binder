@@ -286,3 +286,9 @@ test('every variant is explained, and no two on one card read the same', async (
   assert.deepEqual(same.slice(0, 5), []);
   const z = cat.byId.get('base1-4').variants, get = r => explain(z.find(v => r.test(v)), z); assert.match(get(/1st-edition/), /Edition 1.*/); assert.match(get(/unlimited/), /shadow.*no “Edition 1”/); assert.match(get(/2000/), /1999-2000/);
 });
+test('the research clock shows real steps and owns up to silence', async () => {
+  const { clock, stepOf, statusText } = await import('../docs/progress.js'), seen = { searches: 0 }, start = b => stepOf({ type: 'content_block_start', content_block: b }, seen);
+  assert.deepEqual([0, 9500, 65000, 605000].map(clock), ['0:00', '0:09', '1:05', '10:05']);
+  assert.match(start({ type: 'server_tool_use', name: 'web_search' }), /search 1/); assert.match(start({ type: 'web_search_tool_result' }), /Reading/); assert.match(start({ type: 'server_tool_use', name: 'web_search' }), /search 2/); assert.equal(stepOf({ type: 'content_block_delta' }, seen), null);
+  const j = { step: 'Thinking it through', heard: 0 }; assert.equal(statusText(j, 30000), j.step); assert.match(statusText(j, 70000), /No news from Claude for 1:10/);
+});
